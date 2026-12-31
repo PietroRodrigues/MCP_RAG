@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <ItemGroup>
+    <ProjectReference Include="..\RAG.Domain\RAG.Domain.csproj" />
+    <ProjectReference Include="..\RAG.Application\RAG.Application.csproj" />
+    <ProjectReference Include="..\RAG.Infrastructure\RAG.Infrastructure.csproj" />
+    <ProjectReference Include="..\RAG.Memory\RAG.Memory.csproj" />
+    <ProjectReference Include="..\RAG.Retrieval\RAG.Retrieval.csproj" />
+    <ProjectReference Include="..\RAG.Ingestion\RAG.Ingestion.csproj" />
+    <ProjectReference Include="..\RAG.MCP.Server\RAG.MCP.Server.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="ModelContextProtocol.AspNetCore" />
+    <PackageReference Include="OpenTelemetry.Exporter.OpenTelemetryProtocol" />
+    <PackageReference Include="OpenTelemetry.Extensions.Hosting" />
+    <PackageReference Include="OpenTelemetry.Instrumentation.AspNetCore" />
+  </ItemGroup>
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+
+</Project>
