@@ -1,4 +1,4 @@
-using Alma.CLI;
+using Alma.ProcessManager;
 
 namespace Alma.CLI.Tests;
 

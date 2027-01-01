@@ -64,7 +64,7 @@ public static class DoctorCommand
         Check("PATH do usuário aponta para a instalação", pathOk,
             installed ? binDirectory : "não instalado (uso em desenvolvimento)");
 
-        var taskQuery = ScheduledTask.Exists(ScheduledTask.Service);
+        var taskQuery = AutostartScheduler.Exists();
         Check("Inicialização automática (agendador)", taskQuery is null ? true : taskQuery.Value,
             taskQuery is null ? "não suportado nesta plataforma" : taskQuery.Value ? "habilitada" : "desabilitada");
 

@@ -1,4 +1,5 @@
 using Alma.Contracts;
+using Alma.ProcessManager;
 using RAG.Infrastructure.Persistence;
 
 namespace Alma.CLI;

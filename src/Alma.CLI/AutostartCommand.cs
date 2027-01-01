@@ -1,8 +1,10 @@
+using Alma.ProcessManager;
+
 namespace Alma.CLI;
 
 /// <summary>
 /// Inicialização automática por Tarefa Agendada do Windows, por usuário e sem privilégios
-/// administrativos (doc, seção 7 Modo B / preferência por instalação por usuário).
+/// administrativos (doc, seção 7 Modo B) — usa o <see cref="AutostartScheduler"/> compartilhado.
 /// </summary>
 public static class AutostartCommand
 {
@@ -21,7 +23,7 @@ public static class AutostartCommand
 
     private static int Enable()
     {
-        var trigger = ResolveTriggerCommand();
+        var trigger = AutostartScheduler.ResolveTriggerCommand();
 
         if (trigger is null)
         {
@@ -29,7 +31,7 @@ public static class AutostartCommand
             return 1;
         }
 
-        var (code, output) = ScheduledTask.Create(ScheduledTask.Service, trigger);
+        var (code, output) = AutostartScheduler.Create(trigger);
 
         if (code == 0)
         {
@@ -43,7 +45,7 @@ public static class AutostartCommand
 
     private static int Disable()
     {
-        var (code, _) = ScheduledTask.Delete(ScheduledTask.Service);
+        var (code, _) = AutostartScheduler.Delete();
 
         if (code == 0)
         {
@@ -57,7 +59,7 @@ public static class AutostartCommand
 
     private static int Status()
     {
-        var exists = ScheduledTask.Exists(ScheduledTask.Service);
+        var exists = AutostartScheduler.Exists();
 
         if (exists is null)
         {
@@ -70,21 +72,6 @@ public static class AutostartCommand
             : "Inicialização automática: DESABILITADA.");
 
         return exists.Value ? 0 : 1;
-    }
-
-    /// <summary>Linha de comando executada pela tarefa, dependendo da forma do binário do serviço.</summary>
-    private static string? ResolveTriggerCommand()
-    {
-        var executable = AlmaServiceLocator.ResolveExecutable();
-
-        if (executable is null)
-        {
-            return null;
-        }
-
-        return executable.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)
-            ? $"\"{executable}\""
-            : $"dotnet \"{executable}\"";
     }
 
     private static int Usage()
