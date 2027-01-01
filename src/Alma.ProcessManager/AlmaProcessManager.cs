@@ -188,9 +188,13 @@ public sealed class AlmaProcessManager
     {
         var workingDirectory = Path.GetDirectoryName(executable)!;
 
+        // DLL do serviço é executada via host do .NET (não existe apphost .exe disponível).
+        var isManagedDll = executable.EndsWith(".dll", StringComparison.OrdinalIgnoreCase);
+
         var startInfo = new ProcessStartInfo
         {
-            FileName = executable,
+            FileName = isManagedDll ? "dotnet" : executable,
+            Arguments = isManagedDll ? $"\"{executable}\"" : string.Empty,
             WorkingDirectory = workingDirectory,
             UseShellExecute = false,
             CreateNoWindow = true,

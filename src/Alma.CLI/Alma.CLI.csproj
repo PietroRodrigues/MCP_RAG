@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>alma</AssemblyName>
+    <RootNamespace>Alma.CLI</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Alma.Contracts\Alma.Contracts.csproj" />
+    <ProjectReference Include="..\Alma.ProcessManager\Alma.ProcessManager.csproj" />
+    <ProjectReference Include="..\RAG.Application\RAG.Application.csproj" />
+    <ProjectReference Include="..\RAG.Domain\RAG.Domain.csproj" />
+    <ProjectReference Include="..\RAG.Infrastructure\RAG.Infrastructure.csproj" />
+  </ItemGroup>
+
+</Project>
