@@ -277,6 +277,12 @@ public sealed class AlmaProcessManager
 
     private async Task<bool> RequestGracefulShutdownAsync(int pid, TimeSpan timeout, CancellationToken cancellationToken)
     {
+        if (!OperatingSystem.IsWindows())
+        {
+            // Eventos nomeados de IPC local são mecanismo Windows; em outras plataformas cai no encerramento controlado.
+            return false;
+        }
+
         try
         {
             using var shutdownEvent = EventWaitHandle.OpenExisting(AlmaIpc.ShutdownEventName);

@@ -31,6 +31,7 @@ public static class CliApplication
                 "logs" => LogsCommand.Run(rest),
                 "doctor" => await DoctorCommand.RunAsync(),
                 "version" => PrintVersion(),
+                "mcp" => await McpCommand.RunAsync(rest),
                 "source" => await SourceCommands.RunAsync(rest),
                 "autostart" => AutostartCommand.Run(rest),
                 "install" => await InstallCommands.InstallAsync(),
@@ -77,6 +78,7 @@ public static class CliApplication
         Console.WriteLine("  status      Consultar estado");
         Console.WriteLine("  logs        Consultar registros");
         Console.WriteLine("  doctor      Diagnosticar instalação");
+        Console.WriteLine("  mcp         Conectar via STDIO (ponte para o serviço HTTP)");
         Console.WriteLine("  source      Administrar fontes locais");
         Console.WriteLine("  autostart   Configurar inicialização automática");
         Console.WriteLine("  install     Instalar para o usuário");

@@ -153,6 +153,12 @@ public static class RagHostRunner
 
         _ = Task.Run(() =>
         {
+            if (!OperatingSystem.IsWindows())
+            {
+                // Canal de shutdown por evento nomeado é Windows-only; lifetime padrão governa nas demais.
+                return;
+            }
+
             try
             {
                 if (EventWaitHandle.OpenExisting(eventName).WaitOne())
