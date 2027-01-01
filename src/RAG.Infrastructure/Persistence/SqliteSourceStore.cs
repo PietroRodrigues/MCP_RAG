@@ -141,6 +141,26 @@ public sealed class SqliteSourceStore : ISourceStore
         }, cancellationToken);
     }
 
+    public async Task DeleteAsync(Guid id, ProjectScope scope, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(scope);
+
+        await _database.ExecuteTransactionAsync(async (connection, transaction) =>
+        {
+            await using var command = connection.CreateCommand();
+            command.Transaction = transaction;
+            command.CommandText =
+                """
+                DELETE FROM sources
+                 WHERE source_id = $sourceId AND scope = $scope;
+                """;
+
+            command.Parameters.AddWithValue("$sourceId", id.ToString());
+            command.Parameters.AddWithValue("$scope", scope.Name);
+            await command.ExecuteNonQueryAsync(cancellationToken);
+        }, cancellationToken);
+    }
+
     private static async Task<bool?> FindAuthorizationAsync(
         SqliteConnection connection,
         SqliteTransaction transaction,

@@ -110,6 +110,22 @@ public static class RagServiceCollectionExtensions
         services.AddSingleton(serviceProvider =>
             new ForgetMemoryUseCase(serviceProvider.GetRequiredService<IMemoryStore>()));
 
+        // Administração local de fontes (doc, seção 12): consumida pelo CLI local (Fase 4).
+        // Nenhuma tool MCP expõe estes casos de uso — Harnesses não cadastram diretórios.
+        services.AddSingleton(serviceProvider =>
+            new AddSourceUseCase(
+                serviceProvider.GetRequiredService<ISourceStore>(),
+                serviceProvider.GetRequiredService<IClock>()));
+
+        services.AddSingleton(serviceProvider =>
+            new RevokeSourceUseCase(serviceProvider.GetRequiredService<ISourceStore>()));
+
+        services.AddSingleton(serviceProvider =>
+            new ListSourcesUseCase(serviceProvider.GetRequiredService<ISourceStore>()));
+
+        services.AddSingleton(serviceProvider =>
+            new RemoveSourceUseCase(serviceProvider.GetRequiredService<ISourceStore>()));
+
         services.AddSingleton(new McpToolOptions
         {
             MaxResults = options.Retrieval.MaxResults,

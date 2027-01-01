@@ -22,4 +22,10 @@ public interface ISourceStore
     Task AddAsync(Source source, CancellationToken cancellationToken = default);
 
     Task UpdateAsync(Source source, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Remove a fonte do escopo (uso administrativo local). Documentos e fragmentos derivados
+    /// ficam órfãos e permanecem ocultos pelos filtros da recuperação — sem deleção de dados.
+    /// </summary>
+    Task DeleteAsync(Guid id, ProjectScope scope, CancellationToken cancellationToken = default);
 }
