@@ -90,4 +90,114 @@ public class SourcePathGuardTests
             Directory.Delete(outside, recursive: true);
         }
     }
+
+    [Fact]
+    public void TryResolve_link_em_diretorio_ancestral_que_escapa_e_rejeitado()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "rag-guard-" + Guid.NewGuid().ToString("N"));
+        var outside = Path.Combine(Path.GetTempPath(), "rag-fora-" + Guid.NewGuid().ToString("N"));
+
+        Directory.CreateDirectory(root);
+        Directory.CreateDirectory(Path.Combine(root, "docs"));
+        Directory.CreateDirectory(outside);
+        File.WriteAllText(Path.Combine(outside, "secreto.txt"), "conteúdo");
+
+        try
+        {
+            var ancestorLink = Path.Combine(root, "docs", "atalho");
+
+            try
+            {
+                Directory.CreateSymbolicLink(ancestorLink, outside);
+            }
+            catch (Exception exception) when (exception is UnauthorizedAccessException or IOException or PlatformNotSupportedException)
+            {
+                // Sistema sem permissão para criar links: cenário coberto pelos testes de traversal.
+                return;
+            }
+
+            var allowed = SourcePathGuard.TryResolve(root, "docs/atalho/secreto.txt", out _, out var reason);
+
+            Assert.False(allowed);
+            Assert.Contains("ancestral", reason, StringComparison.OrdinalIgnoreCase);
+            Assert.Contains("fora da raiz", reason, StringComparison.OrdinalIgnoreCase);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+            Directory.Delete(outside, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void TryResolve_link_em_ancestral_para_dentro_da_raiz_e_aceito()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "rag-guard-" + Guid.NewGuid().ToString("N"));
+
+        Directory.CreateDirectory(root);
+        Directory.CreateDirectory(Path.Combine(root, "real"));
+        File.WriteAllText(Path.Combine(root, "real", "arquivo.md"), "conteúdo interno");
+
+        try
+        {
+            var innerLink = Path.Combine(root, "atalho");
+
+            try
+            {
+                Directory.CreateSymbolicLink(innerLink, Path.Combine(root, "real"));
+            }
+            catch (Exception exception) when (exception is UnauthorizedAccessException or IOException or PlatformNotSupportedException)
+            {
+                // Sistema sem permissão para criar links: comportamento coberto pelo teste anterior.
+                return;
+            }
+
+            var allowed = SourcePathGuard.TryResolve(root, "atalho/arquivo.md", out var absolutePath, out var reason);
+
+            Assert.True(allowed);
+            Assert.Null(reason);
+            Assert.StartsWith(Path.GetFullPath(root), absolutePath, StringComparison.Ordinal);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void TryResolve_cadeia_de_links_com_salto_intermediario_fora_da_raiz_e_rejeitado()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "rag-guard-" + Guid.NewGuid().ToString("N"));
+        var outside = Path.Combine(Path.GetTempPath(), "rag-fora-" + Guid.NewGuid().ToString("N"));
+
+        Directory.CreateDirectory(root);
+        Directory.CreateDirectory(outside);
+        Directory.CreateDirectory(Path.Combine(root, "real"));
+        File.WriteAllText(Path.Combine(root, "real", "alvo.txt"), "conteúdo");
+        File.WriteAllText(Path.Combine(outside, "ponte.txt"), "ponte");
+
+        try
+        {
+            // root\salto -> fora (ponte); root\real\final -> root\salto (cadeia passa por fora).
+            try
+            {
+                Directory.CreateSymbolicLink(Path.Combine(root, "salto"), outside);
+                File.CreateSymbolicLink(Path.Combine(root, "real", "final.txt"), Path.Combine(root, "salto", "ponte.txt"));
+            }
+            catch (Exception exception) when (exception is UnauthorizedAccessException or IOException or PlatformNotSupportedException)
+            {
+                return;
+            }
+
+            var allowed = SourcePathGuard.TryResolve(root, "real/final.txt", out _, out var reason);
+
+            Assert.False(allowed);
+            Assert.Contains("fora da raiz", reason, StringComparison.OrdinalIgnoreCase);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+            Directory.Delete(outside, recursive: true);
+        }
+    }
 }

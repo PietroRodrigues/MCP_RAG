@@ -2,6 +2,7 @@ using System.ComponentModel;
 using ModelContextProtocol;
 using ModelContextProtocol.Server;
 using RAG.Domain.Contracts;
+using RAG.Domain.Enums;
 using RAG.Domain.ValueObjects;
 using RAG.MCP.Server.Options;
 using RAG.MCP.Server.Results;
@@ -68,7 +69,7 @@ public sealed class RagTools
         await EnsureAllowedAsync(scope, "document:read", cancellationToken);
 
         var document = await _documentStore.FindAsync(documentId, scope, cancellationToken);
-        if (document is null)
+        if (document is null || document.Status != DocumentStatus.Indexed)
             throw new McpProtocolException("Documento não encontrado no escopo informado.", McpErrorCode.ResourceNotFound);
 
         var limit = Math.Clamp(maxChunks is > 0 ? maxChunks.Value : _options.MaxChunksPerSource, 1, _options.MaxChunksPerSource);

@@ -2,7 +2,8 @@ namespace RAG.Ingestion;
 
 /// <summary>
 /// Resolve caminhos de forma segura dentro de uma raiz autorizada (seção 11 do ArquiteturaBase):
-/// rejeita caminho absoluto, segmentos de retorno e links simbólicos que escapem da raiz.
+/// rejeita caminho absoluto, segmentos de retorno e links simbólicos/reparse points em QUALQUER
+/// nível do caminho — incluindo diretórios ancestrais — cujo destino escape da raiz.
 /// </summary>
 public static class SourcePathGuard
 {
@@ -37,40 +38,73 @@ public static class SourcePathGuard
             return false;
         }
 
-        var resolved = ResolveLinkTarget(candidateFull);
+        // Validação em todos os níveis: cada componente (ancestrais + caminho final) é resolvido
+        // e nenhum destino imediato ou final pode escapar da raiz autorizada.
+        var segments = relativePath.Trim().Split('/', '\\', StringSplitOptions.RemoveEmptyEntries);
+        var current = rootFull;
+        string? resolvedFinal = null;
 
-        if (resolved is not null && !IsUnder(rootFull, resolved))
+        for (var index = 0; index < segments.Length; index++)
         {
-            reason = "Link simbólico aponta para fora da raiz autorizada.";
-            return false;
+            current = Path.Combine(current, segments[index]);
+
+            var (immediate, final) = ResolveLinkTargets(current);
+
+            var isFinalSegment = index == segments.Length - 1;
+
+            foreach (var target in new[] { immediate, final })
+            {
+                if (target is null)
+                {
+                    continue;
+                }
+
+                var full = Path.GetFullPath(target.FullName);
+
+                if (!IsUnder(rootFull, full))
+                {
+                    reason = isFinalSegment
+                        ? "Link simbólico aponta para fora da raiz autorizada."
+                        : "Link simbólico em diretório ancestral aponta para fora da raiz autorizada.";
+                    return false;
+                }
+            }
+
+            if (isFinalSegment && final is not null)
+            {
+                resolvedFinal = Path.GetFullPath(final.FullName);
+            }
         }
 
-        absolutePath = resolved ?? candidateFull;
+        absolutePath = resolvedFinal ?? candidateFull;
         return true;
     }
 
-    private static string? ResolveLinkTarget(string path)
+    private static (FileSystemInfo? Immediate, FileSystemInfo? Final) ResolveLinkTargets(string path)
     {
-        var fileInfo = new FileInfo(path);
+        FileSystemInfo info = Directory.Exists(path)
+            ? new DirectoryInfo(path)
+            : new FileInfo(path);
 
-        if (!fileInfo.Exists)
+        if (!info.Exists)
         {
-            return null;
+            return (null, null);
         }
 
         try
         {
-            var target = fileInfo.ResolveLinkTarget(returnFinalTarget: true);
-            return target is null ? null : Path.GetFullPath(target.FullName);
+            var immediate = info.ResolveLinkTarget(returnFinalTarget: false);
+            var final = info.ResolveLinkTarget(returnFinalTarget: true);
+            return (immediate, final);
         }
         catch (IOException)
         {
             // Link inválido ou inacessível: tratado como caminho não resolvido.
-            return null;
+            return (null, null);
         }
         catch (UnauthorizedAccessException)
         {
-            return null;
+            return (null, null);
         }
     }
 

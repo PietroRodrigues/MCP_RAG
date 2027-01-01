@@ -70,6 +70,7 @@ public sealed class SqliteRetrievalStore : IRetrievalStore
         return Fuse(
             lexical,
             semantic,
+            chunk => chunk.ChunkId,
             chunk => chunk.UpdatedAt,
             _ => 1d,
             (chunk, score) => chunk with { Score = score },
@@ -93,6 +94,7 @@ public sealed class SqliteRetrievalStore : IRetrievalStore
         return Fuse(
             lexical,
             semantic,
+            memory => memory.MemoryId,
             memory => memory.UpdatedAt,
             memory => 1d + (ConfidenceWeight * memory.Confidence),
             (memory, score) => memory with { Score = score },
@@ -111,7 +113,7 @@ public sealed class SqliteRetrievalStore : IRetrievalStore
             INNER JOIN chunks c ON c.row_id = chunks_fts.rowid
             INNER JOIN documents d ON d.document_id = c.document_id
             INNER JOIN sources s ON s.source_id = d.source_id
-            WHERE chunks_fts MATCH $match AND s.scope = $scope
+            WHERE chunks_fts MATCH $match AND s.scope = $scope AND s.is_authorized = 1 AND d.status = $indexed
             ORDER BY bm25(chunks_fts)
             LIMIT $limit;
             """;
@@ -122,6 +124,7 @@ public sealed class SqliteRetrievalStore : IRetrievalStore
         command.CommandText = sql;
         command.Parameters.AddWithValue("$match", BuildMatchExpression(tokens));
         command.Parameters.AddWithValue("$scope", scope.Name);
+        command.Parameters.AddWithValue("$indexed", (int)DocumentStatus.Indexed);
         command.Parameters.AddWithValue("$limit", limit);
 
         var results = new List<RetrievedChunk>();
@@ -155,7 +158,7 @@ public sealed class SqliteRetrievalStore : IRetrievalStore
             FROM chunks c
             INNER JOIN documents d ON d.document_id = c.document_id
             INNER JOIN sources s ON s.source_id = d.source_id
-            WHERE s.scope = $scope AND c.embedding IS NOT NULL
+            WHERE s.scope = $scope AND c.embedding IS NOT NULL AND s.is_authorized = 1 AND d.status = $indexed
             ORDER BY c.updated_at DESC;
             """;
 
@@ -164,6 +167,7 @@ public sealed class SqliteRetrievalStore : IRetrievalStore
 
         command.CommandText = sql;
         command.Parameters.AddWithValue("$scope", query.Scope.Name);
+        command.Parameters.AddWithValue("$indexed", (int)DocumentStatus.Indexed);
 
         var candidates = new List<(RetrievedChunk Chunk, double Similarity)>();
 
@@ -340,34 +344,38 @@ public sealed class SqliteRetrievalStore : IRetrievalStore
     private List<T> Fuse<T>(
         IReadOnlyList<T> lexical,
         IReadOnlyList<T> semantic,
+        Func<T, object> identity,
         Func<T, DateTimeOffset> updatedAt,
         Func<T, double> weight,
         Func<T, double, T> withScore,
         int limit)
         where T : notnull
     {
-        var fused = new Dictionary<T, (double Score, DateTimeOffset UpdatedAt)>();
+        // Chave de fusão = identidade estável (ID); o score do record NÃO participa da chave,
+        // evitando duplicação do mesmo item quando os rankings lexical/semântico atribuem scores distintos.
+        var fused = new Dictionary<object, (T Item, double Score, DateTimeOffset UpdatedAt)>();
 
         foreach (var ranking in new[] { lexical, semantic })
         {
             for (var index = 0; index < ranking.Count; index++)
             {
                 var item = ranking[index];
+                var key = identity(item);
                 var contribution = 1d / (ReciprocalRankK + index + 1);
 
-                if (fused.TryGetValue(item, out var current))
+                if (fused.TryGetValue(key, out var current))
                 {
-                    fused[item] = (current.Score + contribution, current.UpdatedAt);
+                    fused[key] = (current.Item, current.Score + contribution, current.UpdatedAt);
                 }
                 else
                 {
-                    fused[item] = (contribution, updatedAt(item));
+                    fused[key] = (item, contribution, updatedAt(item));
                 }
             }
         }
 
         return fused
-            .Select(entry => (Item: entry.Key, Score: entry.Value.Score * RecencyFactor(entry.Value.UpdatedAt) * weight(entry.Key)))
+            .Select(entry => (Item: entry.Value.Item, Score: entry.Value.Score * RecencyFactor(entry.Value.UpdatedAt) * weight(entry.Value.Item)))
             .OrderByDescending(candidate => candidate.Score)
             .Take(limit)
             .Select(candidate => withScore(candidate.Item, candidate.Score))
