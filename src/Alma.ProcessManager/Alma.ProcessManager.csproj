@@ -1,0 +1,7 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <ItemGroup>
+    <ProjectReference Include="..\Alma.Contracts\Alma.Contracts.csproj" />
+  </ItemGroup>
+
+</Project>

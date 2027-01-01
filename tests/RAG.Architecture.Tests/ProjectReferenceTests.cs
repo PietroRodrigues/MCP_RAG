@@ -64,8 +64,13 @@ public class ProjectReferenceTests
     {
         var references = LoadProjectReferences();
 
+        // Exceção documentada (ADR-0004): Alma.Service é o processo de produto que hospeda o
+        // RAG.Host em background; nenhum outro projeto de src pode referenciar o Host.
+        var allowedHostConsumers = new[] { "Alma.Service" };
+
         var violations = references
             .Where(entry => !entry.Key.EndsWith(".Tests", StringComparison.Ordinal) && entry.Key != "RAG.Host")
+            .Where(entry => !allowedHostConsumers.Contains(entry.Key, StringComparer.Ordinal))
             .Where(entry => entry.Value.Contains("RAG.Host", StringComparer.Ordinal))
             .Select(entry => entry.Key)
             .ToList();
