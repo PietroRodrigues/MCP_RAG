@@ -8,6 +8,7 @@ using RAG.Domain.Contracts;
 using RAG.Host.Composition;
 using RAG.Host.Configuration;
 using RAG.Host.Observability;
+using RAG.Host.Security.DependencyInjection;
 using RAG.Infrastructure.Persistence;
 using RAG.MCP.Server;
 
@@ -24,7 +25,8 @@ if (IsStdioTransport(ragOptions.Transport))
         options => options.LogToStandardErrorThreshold = Microsoft.Extensions.Logging.LogLevel.Trace);
 }
 
-builder.Services.AddRagServices(ragOptions);
+// Passa a configuração para registrar serviços de segurança
+builder.Services.AddRagServices(ragOptions, builder.Configuration);
 builder.Services.AddRagObservability(ragOptions.Observability);
 
 var mcpBuilder = builder.Services.AddMcpServer().AddRagMcpTools();
@@ -48,6 +50,9 @@ if (IsStdioTransport(ragOptions.Transport))
     return;
 }
 
+// Pipeline de segurança HTTP: HostValidation -> DnsRebinding -> OriginValidation -> Auth -> AuthZ
+app.UseRagSecurity();
+
 app.MapGet("/health", (IOptions<RagOptions> options) => Results.Ok(new
 {
     status = "ok",
@@ -59,6 +64,26 @@ app.MapGet("/health", (IOptions<RagOptions> options) => Results.Ok(new
     embeddingsProvider = options.Value.Embeddings.Provider,
     maxResults = options.Value.Retrieval.MaxResults,
 }));
+
+// Readiness check - verifica se MCP endpoint está respondendo
+app.MapGet("/ready", async (HttpContext ctx, IServiceProvider sp) =>
+{
+    try
+    {
+        // Verifica se consegue acessar o banco
+        var db = sp.GetRequiredService<RAG.Infrastructure.Persistence.SqliteDatabase>();
+        await using var conn = await db.OpenConnectionAsync(ctx.RequestAborted);
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = "SELECT 1;";
+        await cmd.ExecuteScalarAsync(ctx.RequestAborted);
+        
+        return Results.Ok(new { status = "ready", mcpEndpoint = ragOptions.McpEndpoint });
+    }
+    catch (Exception ex)
+    {
+        return Results.Problem(title: "Service not ready", detail: ex.Message, statusCode: 503);
+    }
+});
 
 app.MapMcp(ragOptions.McpEndpoint);
 

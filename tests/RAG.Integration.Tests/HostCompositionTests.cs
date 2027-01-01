@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using ModelContextProtocol.Server;
 using RAG.Application.UseCases;
@@ -19,10 +20,26 @@ namespace RAG.Integration.Tests;
 /// </summary>
 public class HostCompositionTests
 {
+    private static IConfiguration CreateTestConfiguration()
+    {
+        return new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Rag:Authentication:Enabled"] = "false",
+                ["Rag:Authentication:Scheme"] = "Bearer",
+                ["Rag:Authentication:TokenExpirationHours"] = "8760",
+                ["Rag:Authentication:OriginValidation:Enabled"] = "true",
+                ["Rag:Authentication:HostValidation:Enabled"] = "true",
+                ["Rag:Authentication:DnsRebinding:Enabled"] = "true",
+            }!)
+            .Build();
+    }
+
     [Fact]
     public void AddRagServices_resolve_todo_o_grafo_de_dependencias()
     {
         var directory = Path.Combine(Path.GetTempPath(), "rag-composicao-" + Guid.NewGuid().ToString("N"));
+        var configuration = CreateTestConfiguration();
 
         try
         {
@@ -30,7 +47,7 @@ public class HostCompositionTests
 
             var services = new ServiceCollection();
             services.AddLogging();
-            services.AddRagServices(options);
+            services.AddRagServices(options, configuration);
             services.AddMcpServer().AddRagMcpTools();
 
             using var provider = services.BuildServiceProvider(validateScopes: true);
@@ -68,6 +85,7 @@ public class HostCompositionTests
     public void AddRagServices_registra_opções_de_recuperação_vindas_da_configuração()
     {
         var directory = Path.Combine(Path.GetTempPath(), "rag-composicao-" + Guid.NewGuid().ToString("N"));
+        var configuration = CreateTestConfiguration();
 
         try
         {
@@ -77,7 +95,7 @@ public class HostCompositionTests
 
             var services = new ServiceCollection();
             services.AddLogging();
-            services.AddRagServices(options);
+            services.AddRagServices(options, configuration);
 
             using var provider = services.BuildServiceProvider(validateScopes: true);
 

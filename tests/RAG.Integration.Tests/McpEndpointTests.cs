@@ -1,6 +1,8 @@
 using System.Text.Json;
 using Microsoft.Extensions.Configuration;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Extensions.DependencyInjection;
+using RAG.Host.Security.Configuration;
 
 namespace RAG.Integration.Tests;
 
@@ -114,11 +116,23 @@ public class McpEndpointTests : IClassFixture<McpEndpointTests.HostFactory>
         private readonly string _directory = Path.Combine(Path.GetTempPath(), "rag-mcp-endpoint-" + Guid.NewGuid().ToString("N"));
 
         protected override void ConfigureWebHost(Microsoft.AspNetCore.Hosting.IWebHostBuilder builder) =>
-            builder.ConfigureAppConfiguration((_, configuration) => configuration.AddInMemoryCollection(new Dictionary<string, string?>
-            {
-                ["Rag:DatabasePath"] = Path.Combine(_directory, "rag.db"),
-                ["Rag:Transport"] = "http",
-            }));
+            builder
+                .ConfigureAppConfiguration((_, configuration) => configuration.AddInMemoryCollection(new Dictionary<string, string?>
+                {
+                    ["Rag:DatabasePath"] = Path.Combine(_directory, "rag.db"),
+                    ["Rag:Transport"] = "http",
+                }))
+                .ConfigureServices(services =>
+                {
+                    // Desabilita todas as validações de segurança para testes
+                    services.Configure<RagAuthenticationOptions>(options =>
+                    {
+                        options.Enabled = false;
+                        options.OriginValidation.Enabled = false;
+                        options.HostValidation.Enabled = false;
+                        options.DnsRebinding.Enabled = false;
+                    });
+                });
 
         protected override void Dispose(bool disposing)
         {

@@ -3,6 +3,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using RAG.Host.Configuration;
 using RAG.Host.Observability;
+using RAG.Host.Security.Configuration;
 
 namespace RAG.Integration.Tests;
 
@@ -48,13 +49,25 @@ public class ObservabilityHostFactory : WebApplicationFactory<Program>
     private readonly string _directory = Path.Combine(Path.GetTempPath(), "rag-observabilidade-" + Guid.NewGuid().ToString("N"));
 
     protected override void ConfigureWebHost(Microsoft.AspNetCore.Hosting.IWebHostBuilder builder) =>
-        builder.ConfigureAppConfiguration((_, configuration) => configuration.AddInMemoryCollection(new Dictionary<string, string?>
-        {
-            ["Rag:DatabasePath"] = Path.Combine(_directory, "rag.db"),
-            ["Rag:Transport"] = "http",
-            ["Rag:Observability:Enabled"] = "true",
-            ["Rag:Observability:OtlpEndpoint"] = "http://localhost:4317",
-        }));
+        builder
+            .ConfigureAppConfiguration((_, configuration) => configuration.AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Rag:DatabasePath"] = Path.Combine(_directory, "rag.db"),
+                ["Rag:Transport"] = "http",
+                ["Rag:Observability:Enabled"] = "true",
+                ["Rag:Observability:OtlpEndpoint"] = "http://localhost:4317",
+            }))
+            .ConfigureServices(services =>
+            {
+                // Desabilita todas as validações de segurança para testes
+                services.Configure<RagAuthenticationOptions>(options =>
+                {
+                    options.Enabled = false;
+                    options.OriginValidation.Enabled = false;
+                    options.HostValidation.Enabled = false;
+                    options.DnsRebinding.Enabled = false;
+                });
+            });
 
     protected override void Dispose(bool disposing)
     {

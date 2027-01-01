@@ -2,6 +2,7 @@ using Microsoft.Extensions.DependencyInjection;
 using RAG.Application.UseCases;
 using RAG.Domain.Contracts;
 using RAG.Host.Configuration;
+using RAG.Host.Security.DependencyInjection;
 using RAG.Infrastructure.Embeddings;
 using RAG.Infrastructure.Identifiers;
 using RAG.Infrastructure.Persistence;
@@ -20,10 +21,11 @@ namespace RAG.Host.Composition;
 public static class RagServiceCollectionExtensions
 {
     /// <summary>Registra infraestrutura, memória, ingestão, casos de uso e ferramentas MCP.</summary>
-    public static IServiceCollection AddRagServices(this IServiceCollection services, RagOptions options)
+    public static IServiceCollection AddRagServices(this IServiceCollection services, RagOptions options, IConfiguration configuration)
     {
         ArgumentNullException.ThrowIfNull(services);
         ArgumentNullException.ThrowIfNull(options);
+        ArgumentNullException.ThrowIfNull(configuration);
 
         services.AddSingleton(new SqliteDatabase(options.DatabasePath));
         services.AddSingleton<SchemaInitializer>();
@@ -116,6 +118,9 @@ public static class RagServiceCollectionExtensions
 
         services.AddSingleton<MemoryTools>();
         services.AddSingleton<RagTools>();
+
+        // Segurança: autenticação, autorização, validação HTTP, tokens
+        services.AddRagSecurity(configuration);
 
         return services;
     }
