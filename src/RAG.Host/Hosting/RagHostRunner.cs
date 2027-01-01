@@ -30,10 +30,49 @@ public static class RagHostRunner
     {
         var builder = WebApplication.CreateBuilder(args);
 
+        // Chave de assinatura protegida via DPAPI (Fase 7): carregada do cofre do usuário quando
+        // não configurada explicitamente; nunca persistida em texto claro.
+        if (string.IsNullOrWhiteSpace(builder.Configuration["Rag:Authentication:SigningKeyBase64"]))
+        {
+            var protectedKey = RAG.Infrastructure.Security.SigningKeyProtector.LoadBase64();
+            if (!string.IsNullOrWhiteSpace(protectedKey))
+            {
+                builder.Configuration["Rag:Authentication:SigningKeyBase64"] = protectedKey;
+            }
+        }
+
         builder.Services.Configure<RagOptions>(builder.Configuration.GetSection(RagOptions.SectionName));
         builder.Services.Configure<RagAuthenticationOptions>(builder.Configuration.GetSection(RagAuthenticationOptions.SectionName));
 
         var ragOptions = builder.Configuration.GetSection(RagOptions.SectionName).Get<RagOptions>() ?? new RagOptions();
+        var networkOptions = builder.Configuration.GetSection("Rag:Network").Get<RagNetworkOptions>() ?? new RagNetworkOptions();
+        var networkAuthRequired = builder.Configuration.GetSection(RagAuthenticationOptions.SectionName).Get<RagAuthenticationOptions>() ?? new RagAuthenticationOptions();
+
+        if (IsLanMode(networkOptions) && !networkAuthRequired.Enabled)
+        {
+            throw new InvalidOperationException(
+                "Acesso em rede local exige autenticação habilitada (Rag:Authentication:Enabled=true). " +
+                "O serviço NÃO inicia exposto à rede sem credenciais obrigatórias.");
+        }
+
+        if (IsLanMode(networkOptions))
+        {
+            ConfigureLanKestrel(builder, networkOptions);
+            builder.Services.AddRateLimiter(limiterOptions =>
+            {
+                limiterOptions.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+                limiterOptions.AddPolicy("rag-global", context =>
+                    System.Threading.RateLimiting.RateLimitPartition.GetTokenBucketLimiter(
+                        context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+                        _ => new System.Threading.RateLimiting.TokenBucketRateLimiterOptions
+                        {
+                            TokenLimit = networkOptions.RateLimitBurst,
+                            TokensPerPeriod = networkOptions.RateLimitPerSecond,
+                            ReplenishmentPeriod = TimeSpan.FromSeconds(1),
+                            QueueLimit = 0,
+                        }));
+            });
+        }
 
         if (IsStdioTransport(ragOptions.Transport))
         {
@@ -65,6 +104,11 @@ public static class RagHostRunner
         }
 
         app.UseRagSecurity();
+
+        if (IsLanMode(networkOptions))
+        {
+            app.UseRateLimiter();
+        }
 
         // Exige autenticação para qualquer acesso ao endpoint MCP quando auth habilitada (defesa em profundidade).
         if (resolvedAuthOptions.Enabled)
@@ -178,6 +222,33 @@ public static class RagHostRunner
 
     private static bool IsStdioTransport(string? transport) =>
         string.Equals(transport?.Trim(), "stdio", StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsLanMode(RagNetworkOptions options) =>
+        string.Equals(options.Mode?.Trim(), "lan", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Modo LAN: HTTPS obrigatório com certificado PFX e interface EXPLÍCITA — nunca 0.0.0.0 implícito.
+    /// </summary>
+    private static void ConfigureLanKestrel(WebApplicationBuilder builder, RagNetworkOptions options)
+    {
+        if (!System.Net.IPAddress.TryParse(options.Host.Trim(), out var address))
+        {
+            throw new InvalidOperationException($"Network:Host inválido para modo lan: '{options.Host}'.");
+        }
+
+        if (options.HttpsCertificatePath is null || !File.Exists(options.HttpsCertificatePath))
+        {
+            throw new InvalidOperationException("Network:Mode='lan' exige um certificado PFX existente (Network:HttpsCertificatePath).");
+        }
+
+        builder.WebHost.ConfigureKestrel(kestrel =>
+        {
+            kestrel.Listen(address, options.Port, listen =>
+            {
+                listen.UseHttps(options.HttpsCertificatePath, options.HttpsCertificatePassword);
+            });
+        });
+    }
 
     private static async Task RunStdioAsync(IServiceProvider serviceProvider, ILogger logger, RagOptions options)
     {

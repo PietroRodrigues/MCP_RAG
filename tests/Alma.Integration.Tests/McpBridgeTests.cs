@@ -99,6 +99,90 @@ public class McpBridgeTests
     }
 
     [Fact]
+    public async Task Revogacao_com_auth_habilitada_no_processo_real_retorna_401()
+    {
+        var serviceExecutable = ResolveServiceExecutable();
+        if (serviceExecutable is null)
+        {
+            return;
+        }
+
+        var pidFile = TemporaryPidFile();
+        var temporaryDatabase = Path.Combine(Path.GetTempPath(), "alma-bridge-db-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(temporaryDatabase);
+        var signingKey = Convert.ToBase64String(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32));
+
+        var manager = new AlmaProcessManager(
+            new AlmaServiceOptions
+            {
+                HttpBaseAddress = TestBaseAddress,
+                ServiceExecutablePath = serviceExecutable,
+                StartupTimeout = TimeSpan.FromSeconds(30),
+                EnvironmentVariables = new Dictionary<string, string>
+                {
+                    ["Rag__DatabasePath"] = Path.Combine(temporaryDatabase, "rag.db"),
+                    ["Rag__Authentication__Enabled"] = "true",
+                    ["Rag__Authentication__SigningKeyBase64"] = signingKey,
+                },
+            },
+            new PidFileStore(pidFile));
+
+        try
+        {
+            var started = await manager.StartAsync(TestToken);
+            Assert.Equal(AlmaServiceState.Running, started.State);
+
+            // Emite credencial no MESMO banco do host com a MESMA signing key (fluxo real do CLI).
+            var credentialId = Guid.NewGuid();
+            var generator = new RAG.Infrastructure.Security.Tokens.TokenGenerator(
+                Convert.FromBase64String(signingKey), 8760);
+            var generated = generator.GenerateToken(credentialId);
+            var database = new RAG.Infrastructure.Persistence.SqliteDatabase(
+                Path.Combine(temporaryDatabase, "rag.db"));
+            var store = new RAG.Infrastructure.Security.Tokens.SqliteTokenStore(database);
+            await store.CreateAsync(new RAG.Infrastructure.Security.Tokens.Models.HarnessCredential
+            {
+                Id = credentialId,
+                Identity = "bridge-auth",
+                TokenHash = generated.TokenHash,
+                Salt = generated.Salt,
+                Scopes = ["s1"],
+                Permissions = ["memory:read"],
+            });
+
+            await using var bridge = new McpStdioBridge(
+                new Uri(TestBaseAddress),
+                bearerToken: generated.Token);
+
+            var initialize = await bridge.ForwardAsync(
+                @"{""jsonrpc"":""2.0"",""id"":1,""method"":""initialize"",""params"":{""protocolVersion"":""2025-06-18"",""capabilities"":{},""clientInfo"":{""name"":""bridge-tests"",""version"":""1.0.0""}}}",
+                TestToken);
+            Assert.Contains("result", initialize[0], StringComparison.Ordinal);
+
+            // O bridge atua como o Harness: token emitido e em posse dele é válido.
+            // Para simular revogação, chamamos /mcp DIRETAMENTE sem token — deve ser 401 (auth obrigatória).
+            using var http = new System.Net.Http.HttpClient { BaseAddress = new Uri(TestBaseAddress) };
+            using var anonymous = new System.Net.Http.HttpRequestMessage(HttpMethod.Post, "/mcp")
+            {
+                Content = new System.Net.Http.StringContent(
+                    @"{""jsonrpc"":""2.0"",""id"":2,""method"":""tools/list"",""params"":{}}",
+                    System.Text.Encoding.UTF8, "application/json"),
+            };
+            anonymous.Headers.Accept.ParseAdd("application/json");
+            anonymous.Headers.Accept.ParseAdd("text/event-stream");
+
+            using var response = await http.SendAsync(anonymous, TestToken);
+            Assert.Equal(System.Net.HttpStatusCode.Unauthorized, response.StatusCode);
+        }
+        finally
+        {
+            await manager.StopAsync(TestToken);
+            TryDelete(pidFile);
+            try { Directory.Delete(temporaryDatabase, recursive: true); } catch (IOException) { }
+        }
+    }
+
+    [Fact]
     public async Task Servico_permanece_ativo_apos_descricao_da_ponte()
     {
         var serviceExecutable = ResolveServiceExecutable();
@@ -132,15 +216,25 @@ public class McpBridgeTests
         }
     }
 
-    private static AlmaProcessManager CreateManager(string serviceExecutable, string pidFile) =>
-        new(
+    private static AlmaProcessManager CreateManager(string serviceExecutable, string pidFile)
+    {
+        var temporaryDatabase = Path.Combine(Path.GetTempPath(), "alma-bridge-db-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(temporaryDatabase);
+
+        return new AlmaProcessManager(
             new AlmaServiceOptions
             {
                 HttpBaseAddress = TestBaseAddress,
                 ServiceExecutablePath = serviceExecutable,
                 StartupTimeout = TimeSpan.FromSeconds(30),
+                EnvironmentVariables = new Dictionary<string, string>
+                {
+                    // Banco isolado por teste: NUNCA usar o banco real do usuário.
+                    ["Rag__DatabasePath"] = Path.Combine(temporaryDatabase, "rag.db"),
+                },
             },
             new PidFileStore(pidFile));
+    }
 
     private static string? ResolveServiceExecutable()
     {

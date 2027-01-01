@@ -37,6 +37,37 @@ public sealed class RagOptions
 
     /// <summary>Observabilidade com OpenTelemetry (seção 3 do ArquiteturaBase).</summary>
     public RagObservabilityOptions Observability { get; set; } = new();
+
+    /// <summary>Acesso em rede (Fase 7): local por padrão; LAN é opção explícita e segura.</summary>
+    public RagNetworkOptions Network { get; set; } = new();
+}
+
+/// <summary>
+/// Modo de rede do serviço. "local" (padrão) escuta apenas loopback; "lan" exige autenticação
+/// habilitada, HTTPS com certificado PFX e interface explícita (doc, seção 11).
+/// </summary>
+public sealed class RagNetworkOptions
+{
+    /// <summary>"local" (padrão) ou "lan".</summary>
+    public string Mode { get; set; } = "local";
+
+    /// <summary>Interface de escuta no modo lan (IP da máquina; nunca 0.0.0.0 por padrão de segurança).</summary>
+    public string Host { get; set; } = string.Empty;
+
+    /// <summary>Porta HTTP(S) do serviço.</summary>
+    public int Port { get; set; } = 5054;
+
+    /// <summary>Certificado PFX para HTTPS no modo lan (obrigatório).</summary>
+    public string? HttpsCertificatePath { get; set; }
+
+    /// <summary>Senha do certificado PFX (provida por configuração protegida/env var).</summary>
+    public string? HttpsCertificatePassword { get; set; }
+
+    /// <summary>Rate limiting: requisições por segundo permitidas por cliente no modo lan.</summary>
+    public int RateLimitPerSecond { get; set; } = 20;
+
+    /// <summary>Rajada máxima do token bucket do rate limiter.</summary>
+    public int RateLimitBurst { get; set; } = 60;
 }
 
 /// <summary>

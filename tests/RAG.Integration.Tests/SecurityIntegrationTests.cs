@@ -6,8 +6,8 @@ using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using RAG.Host.Security.Configuration;
-using RAG.Host.Security.Tokens;
-using RAG.Host.Security.Tokens.Models;
+using RAG.Infrastructure.Security.Tokens;
+using RAG.Infrastructure.Security.Tokens.Models;
 
 namespace RAG.Integration.Tests;
 

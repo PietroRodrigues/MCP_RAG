@@ -1,8 +1,8 @@
 using System.Security.Claims;
-using RAG.Host.Security.Tokens;
-using RAG.Host.Security.Tokens.Models;
+using RAG.Infrastructure.Security.Tokens;
+using RAG.Infrastructure.Security.Tokens.Models;
 
-namespace RAG.Host.Security.Tokens;
+namespace RAG.Infrastructure.Security.Tokens;
 
 /// <summary>
 /// Valida tokens consultando o store por ID embutido no token (sem varredura).
@@ -70,3 +70,4 @@ public sealed class TokenValidator
         return string.IsNullOrWhiteSpace(token) ? null : token;
     }
 }
+

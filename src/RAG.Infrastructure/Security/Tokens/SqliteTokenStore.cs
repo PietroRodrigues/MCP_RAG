@@ -1,9 +1,9 @@
 using System.Text.Json;
 using Microsoft.Data.Sqlite;
-using RAG.Host.Security.Tokens.Models;
+using RAG.Infrastructure.Security.Tokens.Models;
 using RAG.Infrastructure.Persistence;
 
-namespace RAG.Host.Security.Tokens;
+namespace RAG.Infrastructure.Security.Tokens;
 
 /// <summary>
 /// Implementação SQLite do ITokenStore.
@@ -208,3 +208,4 @@ public sealed class SqliteTokenStore : ITokenStore
         };
     }
 }
+

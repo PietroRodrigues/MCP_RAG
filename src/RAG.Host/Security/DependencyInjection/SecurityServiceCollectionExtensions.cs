@@ -9,7 +9,7 @@ using RAG.Host.Security.Configuration;
 using RAG.Host.Security.Configuration.Validation;
 using RAG.Host.Security.Middleware;
 using RAG.Host.Security.OriginValidation;
-using RAG.Host.Security.Tokens;
+using RAG.Infrastructure.Security.Tokens;
 using RAG.Infrastructure.Persistence;
 
 namespace RAG.Host.Security.DependencyInjection;
@@ -29,7 +29,22 @@ public static class SecurityServiceCollectionExtensions
             .ValidateOnStart()
             .Services.AddSingleton<IValidateOptions<RagAuthenticationOptions>, RagSecurityOptionsValidator>();
 
-        services.AddSingleton<TokenGenerator>();
+        // Rede (Fase 7): modo LAN nunca sobe com configuração insegura (fail-fast no startup).
+        services.AddOptions<RAG.Host.Configuration.RagNetworkOptions>()
+            .Bind(configuration.GetSection("Rag:Network"))
+            .ValidateOnStart()
+            .Services.AddSingleton<IValidateOptions<RAG.Host.Configuration.RagNetworkOptions>, RagNetworkOptionsValidator>();
+
+        services.AddSingleton<TokenGenerator>(serviceProvider =>
+        {
+            var auth = serviceProvider.GetRequiredService<IOptions<RagAuthenticationOptions>>().Value;
+
+            var key = !string.IsNullOrWhiteSpace(auth.SigningKeyBase64)
+                ? Convert.FromBase64String(auth.SigningKeyBase64)
+                : TokenGenerator.DeriveLocalMachineSigningKey();
+
+            return new TokenGenerator(key, auth.TokenExpirationHours);
+        });
         services.AddSingleton<ITokenStore, SqliteTokenStore>();
         services.AddScoped<TokenValidator>();
         services.AddSingleton<IOriginValidator, OriginValidator>();
@@ -133,3 +148,4 @@ public sealed class CredentialSchemaInitializer : IHostedService
 
     public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 }
+

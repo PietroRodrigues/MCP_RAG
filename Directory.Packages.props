@@ -10,6 +10,11 @@
     <PackageVersion Include="Microsoft.Data.Sqlite" Version="11.0.1" />
   </ItemGroup>
 
+  <ItemGroup Label="Segurança local">
+    <!-- DPAPI (CurrentUser) para proteger a chave de assinatura no modo rede (doc, seção 11). -->
+    <PackageVersion Include="System.Security.Cryptography.ProtectedData" Version="9.0.4" />
+  </ItemGroup>
+
   <ItemGroup Label="Observabilidade">
     <!-- 1.22.0 é a versão estável mais recente com target net10.0 confirmado no nuspec. -->
     <PackageVersion Include="OpenTelemetry.Extensions.Hosting" Version="1.22.0" />

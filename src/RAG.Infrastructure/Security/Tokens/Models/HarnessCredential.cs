@@ -1,6 +1,6 @@
 using System.Text.Json.Serialization;
 
-namespace RAG.Host.Security.Tokens.Models;
+namespace RAG.Infrastructure.Security.Tokens.Models;
 
 /// <summary>
 /// Representa uma credencial de Harness armazenada.
@@ -126,3 +126,4 @@ public sealed class TokenClaims
     /// </summary>
     public bool IsExpired => ExpiresAt > 0 && DateTimeOffset.FromUnixTimeSeconds(ExpiresAt) < DateTimeOffset.UtcNow;
 }
+

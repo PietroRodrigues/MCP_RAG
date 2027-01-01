@@ -1,6 +1,6 @@
-using RAG.Host.Security.Tokens.Models;
+using RAG.Infrastructure.Security.Tokens.Models;
 
-namespace RAG.Host.Security.Tokens;
+namespace RAG.Infrastructure.Security.Tokens;
 
 /// <summary>
 /// Armazenamento persistente de credenciais de Harness.
@@ -18,3 +18,4 @@ public interface ITokenStore
     Task DeleteAsync(Guid id, CancellationToken cancellationToken = default);
     Task RecordUsageAsync(Guid id, CancellationToken cancellationToken = default);
 }
+

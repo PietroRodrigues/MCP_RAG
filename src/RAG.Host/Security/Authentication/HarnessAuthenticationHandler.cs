@@ -4,7 +4,7 @@ using Microsoft.AspNetCore.Authentication;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using RAG.Host.Security.Configuration;
-using RAG.Host.Security.Tokens;
+using RAG.Infrastructure.Security.Tokens;
 
 namespace RAG.Host.Security.Authentication;
 
@@ -74,3 +74,4 @@ public sealed class HarnessAuthenticationHandler : AuthenticationHandler<Authent
         return Task.CompletedTask;
     }
 }
+

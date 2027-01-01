@@ -1,10 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
-using Microsoft.Extensions.Options;
-using RAG.Host.Security.Configuration;
-using RAG.Host.Security.Tokens.Models;
 
-namespace RAG.Host.Security.Tokens;
+namespace RAG.Infrastructure.Security.Tokens;
 
 /// <summary>
 /// Gera e valida estruturalmente tokens opacos de Harness.
@@ -15,13 +12,35 @@ public sealed class TokenGenerator
 {
     private const string TokenPrefix = "ALMA";
     private const int RandomBytesLength = 32;
-    private readonly RagAuthenticationOptions _options;
+    private readonly int _tokenExpirationHours;
     private readonly byte[] _signingKey;
 
-    public TokenGenerator(IOptions<RagAuthenticationOptions> options)
+    public TokenGenerator(byte[] signingKey, int tokenExpirationHours)
     {
-        _options = options?.Value ?? throw new ArgumentNullException(nameof(options));
-        _signingKey = GetOrDeriveSigningKey(_options);
+        ArgumentNullException.ThrowIfNull(signingKey);
+        if (signingKey.Length < 32)
+        {
+            throw new ArgumentException("A chave de assinatura deve ter pelo menos 32 bytes (256 bits).", nameof(signingKey));
+        }
+
+        if (tokenExpirationHours <= 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(tokenExpirationHours));
+        }
+
+        _signingKey = signingKey;
+        _tokenExpirationHours = tokenExpirationHours;
+    }
+
+    /// <summary>
+    /// Derivação local determinística (mesma máquina = mesma chave), usada quando nenhuma chave
+    /// explícita é configurada. Em rede, a chave explícita é obrigatória (validator do Host).
+    /// </summary>
+    public static byte[] DeriveLocalMachineSigningKey()
+    {
+        var machineId = Encoding.UTF8.GetBytes($"{Environment.MachineName}|{Environment.UserDomainName}|{Environment.OSVersion}");
+        var salt = SHA256.HashData(Encoding.UTF8.GetBytes("ALMA-RAG-SIGNING-SALT-v1"));
+        return Rfc2898DeriveBytes.Pbkdf2(machineId, salt, 100_000, HashAlgorithmName.SHA256, 32);
     }
 
     public GeneratedToken GenerateToken(Guid credentialId)
@@ -85,7 +104,7 @@ public sealed class TokenGenerator
         }
         catch { return false; }
 
-        var expiresAt = DateTimeOffset.FromUnixTimeSeconds(issuedAtUnix).AddHours(_options.TokenExpirationHours);
+        var expiresAt = DateTimeOffset.FromUnixTimeSeconds(issuedAtUnix).AddHours(_tokenExpirationHours);
         if (expiresAt <= DateTimeOffset.UtcNow)
             return false;
 
@@ -131,23 +150,6 @@ public sealed class TokenGenerator
 
     private readonly record struct TokenParts(string CredentialId, string Random, string Timestamp, string Signature);
 
-    private byte[] GetOrDeriveSigningKey(RagAuthenticationOptions options)
-    {
-        if (!string.IsNullOrWhiteSpace(options.SigningKeyBase64))
-        {
-            var key = Convert.FromBase64String(options.SigningKeyBase64);
-            if (key.Length < 32)
-                throw new InvalidOperationException("SigningKeyBase64 deve ter pelo menos 32 bytes (256 bits).");
-            return key;
-        }
-
-        // Apenas para desenvolvimento local: chave determinística por máquina.
-        // Em rede/produção, configure SigningKeyBase64 explicitamente.
-        var machineId = Encoding.UTF8.GetBytes($"{Environment.MachineName}|{Environment.UserDomainName}|{Environment.OSVersion}");
-        var salt = SHA256.HashData(Encoding.UTF8.GetBytes("ALMA-RAG-SIGNING-SALT-v1"));
-        return Rfc2898DeriveBytes.Pbkdf2(machineId, salt, 100_000, HashAlgorithmName.SHA256, 32);
-    }
-
     private byte[] ComputeHmac(byte[] payload)
     {
         using var hmac = new HMACSHA256(_signingKey);
@@ -175,3 +177,4 @@ public sealed class TokenGenerator
 }
 
 public sealed record GeneratedToken(string Token, string TokenHash, string Salt, long IssuedAtUnix);
+

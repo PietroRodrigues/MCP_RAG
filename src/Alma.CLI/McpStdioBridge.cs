@@ -32,7 +32,8 @@ public sealed class McpStdioBridge : IAsyncDisposable
 
     public McpStdioBridge(
         Uri baseAddress,
-        Func<CancellationToken, Task<bool>>? ensureServiceRunning = null)
+        Func<CancellationToken, Task<bool>>? ensureServiceRunning = null,
+        string? bearerToken = null)
     {
         _baseAddress = baseAddress;
         _ensureServiceRunning = ensureServiceRunning ?? (_ => Task.FromResult(true));
@@ -41,7 +42,10 @@ public sealed class McpStdioBridge : IAsyncDisposable
             Timeout = Timeout.InfiniteTimeSpan,
         };
 
-        var token = Environment.GetEnvironmentVariable("ALMA_MCP_TOKEN");
+        var token = !string.IsNullOrWhiteSpace(bearerToken)
+            ? bearerToken
+            : Environment.GetEnvironmentVariable("ALMA_MCP_TOKEN");
+
         if (!string.IsNullOrWhiteSpace(token))
         {
             _httpClient.DefaultRequestHeaders.Authorization =

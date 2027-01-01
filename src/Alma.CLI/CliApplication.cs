@@ -32,6 +32,8 @@ public static class CliApplication
                 "doctor" => await DoctorCommand.RunAsync(),
                 "version" => PrintVersion(),
                 "mcp" => await McpCommand.RunAsync(rest),
+                "credential" => await CredentialCommands.RunAsync(rest),
+                "network" => await NetworkCommands.RunAsync(rest),
                 "source" => await SourceCommands.RunAsync(rest),
                 "autostart" => AutostartCommand.Run(rest),
                 "install" => await InstallCommands.InstallAsync(),
@@ -81,6 +83,8 @@ public static class CliApplication
         Console.WriteLine("  mcp         Conectar via STDIO (ponte para o serviço HTTP)");
         Console.WriteLine("  source      Administrar fontes locais");
         Console.WriteLine("  autostart   Configurar inicialização automática");
+        Console.WriteLine("  credential  Emitir/gerenciar credenciais por Harness");
+        Console.WriteLine("  network     Acesso em rede local (status/enable/disable)");
         Console.WriteLine("  install     Instalar para o usuário");
         Console.WriteLine("  update      Atualizar instalação");
         Console.WriteLine("  uninstall   Remover instalação");
