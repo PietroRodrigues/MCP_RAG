@@ -10,15 +10,12 @@ using RAG.MCP.Server.Options;
 using RAG.MCP.Server.Results;
 using RAG.Memory;
 
-// O namespace RAG.Memory colide com o tipo Memory; o alias mantém a referência explícita.
 using MemoryEntity = RAG.Domain.Entities.Memory;
 
 namespace RAG.MCP.Server.Tools;
 
 /// <summary>
-/// Ferramentas MCP de memória (seção 4 do ArquiteturaBase). Responsabilidade exclusiva de adaptação:
-/// valida entrada, aplica limites, autoriza o escopo da identidade, mapeia erros e delega aos
-/// casos de uso e stores. Nenhuma regra de negócio vive aqui.
+/// Ferramentas MCP de memória. Identidade/permissões vêm exclusivamente do principal autenticado.
 /// </summary>
 [McpServerToolType]
 public sealed class MemoryTools
@@ -62,14 +59,12 @@ public sealed class MemoryTools
         [Description("Origem do conhecimento.")] Provenance provenance = Provenance.User,
         [Description("Importância entre 0 e 1.")] double importance = 0.5,
         [Description("Confiança entre 0 e 1; quando omitida é inferida.")] double? confidence = null,
-        [Description("Identidade do Harness solicitante; obrigatória quando a autorização estiver ativada.")] string? identity = null,
         CancellationToken cancellationToken = default)
     {
         var scope = McpToolGuard.ResolveScope(projectScope);
-        await EnsureAllowedAsync(identity, scope, cancellationToken);
+        await EnsureAllowedAsync(scope, "memory:write", cancellationToken);
 
         var validated = McpToolGuard.ValidateContent(content, _options.MaxContentLength);
-
         var outcome = await _saveMemory.ExecuteAsync(
             new SaveMemoryCommand(validated, category, provenance, importance, confidence, Actor),
             scope,
@@ -93,21 +88,17 @@ public sealed class MemoryTools
         [Description("Novo conteúdo.")] string content,
         [Description("Confiança associada ao novo conteúdo.")] double confidence,
         [Description("Motivo da atualização.")] string? reason = null,
-        [Description("Identidade do Harness solicitante; obrigatória quando a autorização estiver ativada.")] string? identity = null,
         CancellationToken cancellationToken = default)
     {
         var scope = McpToolGuard.ResolveScope(projectScope);
-        await EnsureAllowedAsync(identity, scope, cancellationToken);
+        await EnsureAllowedAsync(scope, "memory:write", cancellationToken);
 
         var validated = McpToolGuard.ValidateContent(content, _options.MaxContentLength);
         McpToolGuard.ValidateReason(reason);
 
         var updated = await _updateMemory.ExecuteAsync(memoryId, validated, confidence, scope, Actor, reason, cancellationToken);
-
         if (updated is null)
-        {
             throw new McpProtocolException("Memória não encontrada no escopo informado.", McpErrorCode.ResourceNotFound);
-        }
 
         return new MemoryMutationResult(true, updated.Id, updated.Version, null);
     }
@@ -117,20 +108,15 @@ public sealed class MemoryTools
         [Description("Identificador da memória.")] Guid memoryId,
         [Description("Escopo (projeto) da memória.")] string projectScope,
         [Description("Motivo da exclusão.")] string? reason = null,
-        [Description("Identidade do Harness solicitante; obrigatória quando a autorização estiver ativada.")] string? identity = null,
         CancellationToken cancellationToken = default)
     {
         var scope = McpToolGuard.ResolveScope(projectScope);
-        await EnsureAllowedAsync(identity, scope, cancellationToken);
-
+        await EnsureAllowedAsync(scope, "memory:delete", cancellationToken);
         McpToolGuard.ValidateReason(reason);
 
         var removed = await _forgetMemory.ExecuteAsync(memoryId, scope, Actor, reason, cancellationToken);
-
         if (!removed)
-        {
             throw new McpProtocolException("Memória não encontrada no escopo informado.", McpErrorCode.ResourceNotFound);
-        }
 
         return new MemoryMutationResult(true, memoryId, null, null);
     }
@@ -143,12 +129,10 @@ public sealed class MemoryTools
         [Description("Estado opcional; sem valor, memórias descartadas são excluídas.")] MemoryStatus? status = null,
         [Description("Confiança mínima aceita.")] double minConfidence = 0d,
         [Description("Limite de resultados.")] int? maxResults = null,
-        [Description("Identidade do Harness solicitante; obrigatória quando a autorização estiver ativada.")] string? identity = null,
         CancellationToken cancellationToken = default)
     {
         var scope = McpToolGuard.ResolveScope(projectScope);
-        await EnsureAllowedAsync(identity, scope, cancellationToken);
-
+        await EnsureAllowedAsync(scope, "memory:read", cancellationToken);
         var text = McpToolGuard.ValidateQuery(query);
 
         var results = await _retrievalStore.SearchMemoriesAsync(new RetrievalQuery
@@ -162,7 +146,6 @@ public sealed class MemoryTools
         }, cancellationToken);
 
         var items = results.Select(ToSearchItem).ToList();
-
         return new MemorySearchResult(scope.Name, items, items.Count);
     }
 
@@ -170,18 +153,14 @@ public sealed class MemoryTools
     public async Task<MemoryRetrieveResult> MemoryRetrieveAsync(
         [Description("Identificador da memória.")] Guid memoryId,
         [Description("Escopo (projeto) da memória.")] string projectScope,
-        [Description("Identidade do Harness solicitante; obrigatória quando a autorização estiver ativada.")] string? identity = null,
         CancellationToken cancellationToken = default)
     {
         var scope = McpToolGuard.ResolveScope(projectScope);
-        await EnsureAllowedAsync(identity, scope, cancellationToken);
+        await EnsureAllowedAsync(scope, "memory:read", cancellationToken);
 
         var memory = await _memoryStore.FindAsync(memoryId, scope, cancellationToken);
-
         if (memory is null)
-        {
             throw new McpProtocolException("Memória não encontrada no escopo informado.", McpErrorCode.ResourceNotFound);
-        }
 
         return new MemoryRetrieveResult(ToSearchItem(memory));
     }
@@ -191,14 +170,12 @@ public sealed class MemoryTools
         [Description("Escopo (projeto) do contexto.")] string projectScope,
         [Description("Máximo de memórias retornadas.")] int? maxItems = null,
         [Description("Incluir metadados dos documentos do escopo.")] bool includeDocuments = true,
-        [Description("Identidade do Harness solicitante; obrigatória quando a autorização estiver ativada.")] string? identity = null,
         CancellationToken cancellationToken = default)
     {
         var scope = McpToolGuard.ResolveScope(projectScope);
-        await EnsureAllowedAsync(identity, scope, cancellationToken);
+        await EnsureAllowedAsync(scope, "memory:read", cancellationToken);
 
         var limit = _options.ResolveMaxResults(maxItems);
-
         var memories = await _memoryStore.QueryAsync(new MemoryQuery
         {
             Scope = scope,
@@ -207,7 +184,6 @@ public sealed class MemoryTools
         }, cancellationToken);
 
         var items = memories.Select(ToSearchItem).ToList();
-
         var documents = includeDocuments
             ? (await _documentStore.ListAsync(scope, cancellationToken: cancellationToken)).Select(ToDocumentItem).ToList()
             : [];
@@ -215,44 +191,28 @@ public sealed class MemoryTools
         return new MemoryContextResult(scope.Name, items, documents, items.Count + documents.Count);
     }
 
-    private async Task EnsureAllowedAsync(string? identity, ProjectScope scope, CancellationToken cancellationToken)
+    private async Task EnsureAllowedAsync(ProjectScope scope, string requiredPermission, CancellationToken cancellationToken)
     {
-        if (await _authorizer.IsAllowedAsync(identity, scope, cancellationToken))
+        var identity = McpRequestIdentity.GetIdentity();
+
+        if (McpRequestIdentity.IsAuthenticated)
         {
-            return;
+            if (!McpRequestIdentity.HasPermission(requiredPermission))
+                throw new McpProtocolException("Permissão insuficiente para esta operação.", McpErrorCode.InvalidRequest);
         }
 
-        // Mensagem genérica: não revela se o escopo existe nem quais identidades são válidas.
+        if (await _authorizer.IsAllowedAsync(identity, scope, cancellationToken))
+            return;
+
         throw new McpProtocolException("Acesso negado ao escopo informado.", McpErrorCode.InvalidRequest);
     }
 
     private static MemorySearchItem ToSearchItem(MemoryEntity memory) => new(
-        memory.Id,
-        memory.Category,
-        memory.Content,
-        memory.Scope.Name,
-        memory.Status,
-        memory.Confidence,
-        memory.Provenance,
-        memory.UpdatedAt,
-        Score: 0d);
+        memory.Id, memory.Category, memory.Content, memory.Scope.Name, memory.Status, memory.Confidence, memory.Provenance, memory.UpdatedAt, Score: 0d);
 
     private static MemorySearchItem ToSearchItem(RetrievedMemory memory) => new(
-        memory.MemoryId,
-        memory.Category,
-        memory.Content,
-        memory.Scope.Name,
-        memory.Status,
-        memory.Confidence,
-        memory.Provenance,
-        memory.UpdatedAt,
-        memory.Score);
+        memory.MemoryId, memory.Category, memory.Content, memory.Scope.Name, memory.Status, memory.Confidence, memory.Provenance, memory.UpdatedAt, memory.Score);
 
     private static DocumentContextItem ToDocumentItem(Document document) => new(
-        document.Id,
-        document.Path,
-        document.Kind,
-        document.Status,
-        document.ChunkCount,
-        document.UpdatedAt);
+        document.Id, document.Path, document.Kind, document.Status, document.ChunkCount, document.UpdatedAt);
 }

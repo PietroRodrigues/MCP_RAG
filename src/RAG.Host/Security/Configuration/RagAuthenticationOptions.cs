@@ -1,116 +1,47 @@
-using System.ComponentModel.DataAnnotations;
-
 namespace RAG.Host.Security.Configuration;
 
 /// <summary>
-/// Configurações centrais de autenticação e segurança do RAG Host.
-/// Vincula-se à seção "Rag:Authentication" do appsettings.
+/// Configuração central de autenticação/segurança do RAG Host.
 /// </summary>
 public sealed class RagAuthenticationOptions
 {
     public const string SectionName = "Rag:Authentication";
 
-    /// <summary>
-    /// Ativa a autenticação no pipeline HTTP.
-    /// Em modo local (loopback), pode ser false para desenvolvimento.
-    /// Em rede, DEVE ser true.
-    /// </summary>
-    [Required]
+    /// <summary>Ativa autenticação no pipeline HTTP.</summary>
     public bool Enabled { get; set; } = false;
 
-    /// <summary>
-    /// Estratégia de autenticação: "Bearer" (tokens opacos) ou "OAuth21" (futuro).
-    /// </summary>
-    [Required]
+    /// <summary>Esquema de autenticação. Atualmente suportado: "Bearer".</summary>
     public string Scheme { get; set; } = "Bearer";
 
-    /// <summary>
-    /// Tempo de expiração dos tokens emitidos (em horas). Padrão: 8760h (1 ano).
-    /// Tokens não expiram automaticamente a menos que configurado; revogação é a mecanismo primário.
-    /// </summary>
-    [Range(1, 87600)]
+    /// <summary>Expiração dos tokens (horas).</summary>
     public int TokenExpirationHours { get; set; } = 8760;
 
-    /// <summary>
-    /// Chave secreta para assinatura/validação de tokens (Base64, min 32 bytes).
-    /// Se não informada, será gerada automaticamente no primeiro start e persistida.
-    /// </summary>
+    /// <summary>Chave de assinatura (Base64, >=32 bytes). Obrigatória quando Enabled=true.</summary>
     public string? SigningKeyBase64 { get; set; }
 
-    /// <summary>
-    /// Emissor esperado nos tokens (para validação JWT futura).
-    /// </summary>
     public string? Issuer { get; set; } = "ALMA";
-
-    /// <summary>
-    /// Audiência esperada nos tokens.
-    /// </summary>
     public string? Audience { get; set; } = "ALMA-MCP";
 
-    /// <summary>
-    /// Configurações de validação de Origin.
-    /// </summary>
     public OriginValidationOptions OriginValidation { get; set; } = new();
-
-    /// <summary>
-    /// Configurações de validação de Host.
-    /// </summary>
     public HostValidationOptions HostValidation { get; set; } = new();
-
-    /// <summary>
-    /// Configurações de proteção contra DNS Rebinding.
-    /// </summary>
     public DnsRebindingOptions DnsRebinding { get; set; } = new();
 
-    /// <summary>
-    /// Credenciais de Harnesses pré-configuradas (para bootstrap).
-    /// Em produção, use o CLI `alma config token create` para gerenciar.
-    /// </summary>
+    /// <summary>Bootstrap opcional de credenciais (sem token em claro persistido aqui).</summary>
     public Dictionary<string, HarnessCredentialConfig> PreconfiguredCredentials { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 }
 
-/// <summary>
-/// Configuração de credencial de um Harness para bootstrap.
-/// </summary>
 public sealed class HarnessCredentialConfig
 {
-    /// <summary>
-    /// Identidade amigável do Harness (ex: "opencode", "claude-code", "codex").
-    /// </summary>
-    [Required]
     public string Identity { get; set; } = string.Empty;
-
-    /// <summary>
-    /// Escopos/projetos autorizados para esta credencial.
-    /// </summary>
     public List<string> Scopes { get; set; } = new();
-
-    /// <summary>
-    /// Permissões concedidas.
-    /// </summary>
     public List<string> Permissions { get; set; } = new();
-
-    /// <summary>
-    /// Token já gerado (Base64). Se vazio, será gerado no startup.
-    /// </summary>
-    public string? TokenBase64 { get; set; }
 }
 
-/// <summary>
-/// Opções de validação de Origin.
-/// </summary>
 public sealed class OriginValidationOptions
 {
-    /// <summary>
-    /// Ativa validação de Origin. Em modo local, pode ser false.
-    /// </summary>
+    /// <summary>Valida Origin quando presente (proteção browser-based). Não substitui auth.</summary>
     public bool Enabled { get; set; } = true;
 
-    /// <summary>
-    /// Origens explicitamente permitidas.
-    /// Exemplos: "http://localhost:3000", "https://app.example.com".
-    /// Para desenvolvimento local, "http://localhost:*" e "http://127.0.0.1:*" são permitidos por padrão.
-    /// </summary>
     public List<string> AllowedOrigins { get; set; } = new()
     {
         "http://localhost:*",
@@ -120,50 +51,25 @@ public sealed class OriginValidationOptions
     };
 
     /// <summary>
-    /// Se true, exige que o cabeçalho Origin esteja presente em requisições mutantes (POST, PUT, DELETE, PATCH).
+    /// Exige Origin em métodos mutantes. Default false para compatibilidade com clientes MCP server-to-server.
+    /// Habilite quando houver exposição browser-based.
     /// </summary>
-    public bool RequireOriginForMutations { get; set; } = true;
+    public bool RequireOriginForMutations { get; set; } = false;
 }
 
-/// <summary>
-/// Opções de validação de Host.
-/// </summary>
 public sealed class HostValidationOptions
 {
-    /// <summary>
-    /// Ativa validação de Host.
-    /// </summary>
     public bool Enabled { get; set; } = true;
-
-    /// <summary>
-    /// Hosts permitidos. Suporta wildcards: "localhost", "127.0.0.1", "*.example.com".
-    /// </summary>
-    public List<string> AllowedHosts { get; set; } = new()
-    {
-        "localhost",
-        "127.0.0.1",
-        "[::1]"
-    };
-
-    /// <summary>
-    /// Se true, rejeita requisições com Host não autorizado (403).
-    /// </summary>
+    public List<string> AllowedHosts { get; set; } = new() { "localhost", "127.0.0.1", "[::1]", "::1" };
     public bool RejectInvalidHost { get; set; } = true;
 }
 
-/// <summary>
-/// Opções de proteção contra DNS Rebinding.
-/// </summary>
 public sealed class DnsRebindingOptions
 {
-    /// <summary>
-    /// Ativa proteção DNS Rebinding.
-    /// </summary>
+    /// <summary>Proteção DNS rebinding para hosts DNS (nome -> IP privado). Literal loopback permitido se host permitido.</summary>
     public bool Enabled { get; set; } = true;
 
-    /// <summary>
-    /// IPs privados/RFC1918 que não devem ser acessíveis via Host header.
-    /// </summary>
+    /// <summary>Faixas bloqueadas quando host DNS resolve para rede privada/local.</summary>
     public List<string> BlockedIpRanges { get; set; } = new()
     {
         "10.0.0.0/8",
@@ -172,6 +78,7 @@ public sealed class DnsRebindingOptions
         "169.254.0.0/16",
         "127.0.0.0/8",
         "::1/128",
+        "fc00::/7",
         "fe80::/10"
     };
 }

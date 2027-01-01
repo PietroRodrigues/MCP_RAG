@@ -1,11 +1,12 @@
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using RAG.Host.Security.Configuration;
 
 namespace RAG.Host.Security.Middleware;
 
 /// <summary>
-/// Middleware de validação de Host header para prevenir Host header injection e DNS rebinding.
+/// Validação de Host header (mitiga Host header injection / DNS rebinding).
 /// </summary>
 public sealed class HostValidationMiddleware
 {
@@ -19,7 +20,7 @@ public sealed class HostValidationMiddleware
         ILogger<HostValidationMiddleware> logger)
     {
         _next = next ?? throw new ArgumentNullException(nameof(next));
-        _options = options.Value.HostValidation;
+        _options = options?.Value.HostValidation ?? throw new ArgumentNullException(nameof(options));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
@@ -32,23 +33,23 @@ public sealed class HostValidationMiddleware
         }
 
         var host = context.Request.Host.Host;
-
         if (string.IsNullOrWhiteSpace(host))
         {
-            _logger.LogWarning("Requisição {Method} {Path} rejeitada: Host header ausente.", context.Request.Method, context.Request.Path);
-            context.Response.StatusCode = 400;
+            _logger.LogWarning("Requisição {Method} {Path} rejeitada: Host ausente.", context.Request.Method, context.Request.Path);
+            context.Response.StatusCode = StatusCodes.Status400BadRequest;
             await context.Response.WriteAsync("Host header é obrigatório.", context.RequestAborted);
             return;
         }
 
-        if (!_options.AllowedHosts.Any(h => HostMatches(host, h)))
+        var hostOnly = NormalizeHost(host);
+        var allowed = _options.AllowedHosts?.Any(h => HostMatches(hostOnly, h)) == true;
+        if (!allowed)
         {
-            _logger.LogWarning("Requisição {Method} {Path} rejeitada: Host '{Host}' não permitido.", context.Request.Method, context.Request.Path, host);
-            
+            _logger.LogWarning("Requisição {Method} {Path} rejeitada: Host não permitido.", context.Request.Method, context.Request.Path);
             if (_options.RejectInvalidHost)
             {
-                context.Response.StatusCode = 403;
-                await context.Response.WriteAsync($"Host '{host}' não autorizado.", context.RequestAborted);
+                context.Response.StatusCode = StatusCodes.Status403Forbidden;
+                await context.Response.WriteAsync("Host não autorizado.", context.RequestAborted);
                 return;
             }
         }
@@ -56,29 +57,26 @@ public sealed class HostValidationMiddleware
         await _next(context);
     }
 
+    private static string NormalizeHost(string host)
+    {
+        var h = host.Trim().TrimEnd('.');
+        if (h.StartsWith('[') && h.EndsWith(']'))
+            h = h[1..^1];
+        return h;
+    }
+
     private static bool HostMatches(string requestHost, string allowedPattern)
     {
-        // Normaliza: remove porta se presente
-        var hostOnly = requestHost.Split(':')[0];
+        if (string.IsNullOrWhiteSpace(allowedPattern)) return false;
+        var pattern = NormalizeHost(allowedPattern);
 
-        // Wildcard subdomain: "*.example.com"
-        if (allowedPattern.StartsWith("*."))
+        if (pattern.StartsWith("*.", StringComparison.Ordinal))
         {
-            var domain = allowedPattern[2..];
-            return hostOnly.EndsWith(domain, StringComparison.OrdinalIgnoreCase) && 
-                   hostOnly.Length > domain.Length && 
-                   hostOnly[^(domain.Length + 1)] == '.';
+            var domain = pattern[2..];
+            return requestHost.EndsWith("." + domain, StringComparison.OrdinalIgnoreCase)
+                   || string.Equals(requestHost, domain, StringComparison.OrdinalIgnoreCase);
         }
 
-        // Exact match (case-insensitive)
-        return string.Equals(hostOnly, allowedPattern, StringComparison.OrdinalIgnoreCase);
-    }
-}
-
-public static class HostValidationMiddlewareExtensions
-{
-    public static IApplicationBuilder UseHostValidation(this IApplicationBuilder app)
-    {
-        return app.UseMiddleware<HostValidationMiddleware>();
+        return string.Equals(requestHost, pattern, StringComparison.OrdinalIgnoreCase);
     }
 }

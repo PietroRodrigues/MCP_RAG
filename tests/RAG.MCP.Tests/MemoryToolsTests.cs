@@ -1,3 +1,4 @@
+using System.Security.Claims;
 using ModelContextProtocol;
 using RAG.Domain.Enums;
 using RAG.MCP.Server.Tools;
@@ -29,7 +30,7 @@ public class MemoryToolsTests
     [Theory]
     [InlineData("")]
     [InlineData("   ")]
-    public async Task MemorySaveAsync_conteudo_invalido_lança_InvalidParams(string content)
+    public async Task MemorySaveAsync_conteudo_invalido_lanca_InvalidParams(string content)
     {
         await using var fixture = await CreateFixtureAsync();
 
@@ -40,7 +41,7 @@ public class MemoryToolsTests
     }
 
     [Fact]
-    public async Task MemorySaveAsync_conteudo_acima_do_limite_lança_InvalidParams()
+    public async Task MemorySaveAsync_conteudo_acima_do_limite_lanca_InvalidParams()
     {
         await using var fixture = await CreateFixtureAsync(maxContentLength: 50);
 
@@ -54,7 +55,7 @@ public class MemoryToolsTests
     [Theory]
     [InlineData("")]
     [InlineData(null)]
-    public async Task MemorySaveAsync_sem_escopo_lança_InvalidParams(string? projectScope)
+    public async Task MemorySaveAsync_sem_escopo_lanca_InvalidParams(string? projectScope)
     {
         await using var fixture = await CreateFixtureAsync();
 
@@ -101,7 +102,7 @@ public class MemoryToolsTests
     }
 
     [Fact]
-    public async Task MemoryRetrieveAsync_memoria_inexistente_lança_ResourceNotFound()
+    public async Task MemoryRetrieveAsync_memoria_inexistente_lanca_ResourceNotFound()
     {
         await using var fixture = await CreateFixtureAsync();
 
@@ -112,7 +113,7 @@ public class MemoryToolsTests
     }
 
     [Fact]
-    public async Task MemoryUpdateAsync_atualiza_e_devolve_a_nova_versão()
+    public async Task MemoryUpdateAsync_atualiza_e_devolve_a_nova_versao()
     {
         await using var fixture = await CreateFixtureAsync();
 
@@ -181,19 +182,27 @@ public class MemoryToolsTests
     }
 
     [Fact]
-    public async Task MemorySaveAsync_com_identidade_nao_autorizada_lança_AcessoNegado()
+    public async Task MemorySaveAsync_com_identidade_autenticada_sem_escopo_lanca_AcessoNegado()
     {
         await using var fixture = await CreateFixtureAsync(authorizer: new DelegateScopeAuthorizer(allowed: false));
 
-        var exception = await Assert.ThrowsAsync<McpProtocolException>(() =>
-            fixture.MemoryTools.MemorySaveAsync("conteúdo válido de memória.", fixture.Scope.Name, identity: "harness-externo"));
+        SetPrincipal("harness-externo", scopes: new[] { "outro-escopo" }, permissions: new[] { "memory:write" });
+        try
+        {
+            var exception = await Assert.ThrowsAsync<McpProtocolException>(() =>
+                fixture.MemoryTools.MemorySaveAsync("conteúdo válido de memória.", fixture.Scope.Name));
 
-        Assert.Equal(McpErrorCode.InvalidRequest, exception.ErrorCode);
-        Assert.Empty(await fixture.MemoryStore.QueryAsync(new Domain.Contracts.MemoryQuery { Scope = fixture.Scope, MaxResults = 10 }));
+            Assert.Equal(McpErrorCode.InvalidRequest, exception.ErrorCode);
+            Assert.Empty(await fixture.MemoryStore.QueryAsync(new Domain.Contracts.MemoryQuery { Scope = fixture.Scope, MaxResults = 10 }));
+        }
+        finally
+        {
+            McpRequestIdentity.Set(null);
+        }
     }
 
     [Fact]
-    public async Task MemorySearchAsync_com_identidade_nao_autorizada_não_divulga_conteudo()
+    public async Task MemorySearchAsync_com_identidade_autenticada_sem_escopo_nao_divulga_conteudo()
     {
         await using var fixture = await CreateFixtureAsync();
 
@@ -216,10 +225,26 @@ public class MemoryToolsTests
             denying,
             fixture.Options);
 
-        var exception = await Assert.ThrowsAsync<McpProtocolException>(() =>
-            tools.MemorySearchAsync("conteúdo sensível", fixture.Scope.Name, identity: "harness-externo"));
+        SetPrincipal("harness-externo", scopes: new[] { "outro-escopo" }, permissions: new[] { "memory:read" });
+        try
+        {
+            var exception = await Assert.ThrowsAsync<McpProtocolException>(() =>
+                tools.MemorySearchAsync("conteúdo sensível", fixture.Scope.Name));
 
-        Assert.Equal(McpErrorCode.InvalidRequest, exception.ErrorCode);
+            Assert.Equal(McpErrorCode.InvalidRequest, exception.ErrorCode);
+        }
+        finally
+        {
+            McpRequestIdentity.Set(null);
+        }
+    }
+
+    private static void SetPrincipal(string identity, IEnumerable<string> scopes, IEnumerable<string> permissions)
+    {
+        var claims = new List<Claim> { new("identity", identity), new(ClaimTypes.Name, identity) };
+        claims.AddRange(scopes.Select(s => new Claim("scope", s)));
+        claims.AddRange(permissions.Select(p => new Claim("permission", p)));
+        McpRequestIdentity.Set(new ClaimsPrincipal(new ClaimsIdentity(claims, "test")));
     }
 
     private static async Task<McpToolFixture> CreateFixtureAsync(int maxResultsCeiling = 50, int maxContentLength = 20_000, Domain.Contracts.IScopeAuthorizer? authorizer = null)

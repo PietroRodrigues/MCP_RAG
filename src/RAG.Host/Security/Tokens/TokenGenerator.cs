@@ -7,15 +7,14 @@ using RAG.Host.Security.Tokens.Models;
 namespace RAG.Host.Security.Tokens;
 
 /// <summary>
-/// Gera tokens criptograficamente seguros para Harnesses.
-/// Formato: ALMA.{base64url(random)}.{base64url(timestamp)}.{base64url(signature)}
-/// O token em si NÃO contém dados sensíveis - apenas um identificador opaco.
-/// A validação é feita via hash armazenado no TokenStore.
+/// Gera e valida estruturalmente tokens opacos de Harness.
+/// Formato: ALMA.{credId}.{random}.{timestamp}.{signature}
+/// O segredo não está no token em si; a autorização depende do hash+sald armazenado no store.
 /// </summary>
 public sealed class TokenGenerator
 {
     private const string TokenPrefix = "ALMA";
-    private const int RandomBytesLength = 32; // 256 bits de entropia
+    private const int RandomBytesLength = 32;
     private readonly RagAuthenticationOptions _options;
     private readonly byte[] _signingKey;
 
@@ -25,90 +24,112 @@ public sealed class TokenGenerator
         _signingKey = GetOrDeriveSigningKey(_options);
     }
 
-    /// <summary>
-    /// Gera um novo token seguro e retorna o token em claro + o hash para armazenamento.
-    /// </summary>
-    public (string Token, string TokenHash, string Salt) GenerateToken()
+    public GeneratedToken GenerateToken(Guid credentialId)
     {
-        // Gera parte aleatória criptograficamente segura
-        var randomBytes = RandomNumberGenerator.GetBytes(RandomBytesLength);
-        var randomPart = Base64UrlEncode(randomBytes);
+        if (credentialId == Guid.Empty)
+            throw new ArgumentException("CredentialId inválido.", nameof(credentialId));
 
-        // Timestamp de emissão (segundos desde epoch)
+        var credPart = Base64UrlEncode(credentialId.ToByteArray());
+        var randomPart = Base64UrlEncode(RandomNumberGenerator.GetBytes(RandomBytesLength));
         var issuedAt = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         var timestampPart = Base64UrlEncode(BitConverter.GetBytes(issuedAt));
 
-        // Payload para assinatura: random + timestamp
-        var payload = $"{randomPart}.{timestampPart}";
-        var payloadBytes = Encoding.UTF8.GetBytes(payload);
+        var payload = $"{credPart}.{randomPart}.{timestampPart}";
+        var signaturePart = Base64UrlEncode(ComputeHmac(Encoding.UTF8.GetBytes(payload)));
+        var token = $"{TokenPrefix}.{payload}.{signaturePart}";
 
-        // Assinatura HMAC-SHA256
-        var signature = ComputeHmac(payloadBytes);
-        var signaturePart = Base64UrlEncode(signature);
-
-        // Token final: ALMA.{random}.{timestamp}.{signature}
-        var token = $"{TokenPrefix}.{randomPart}.{timestampPart}.{signaturePart}";
-
-        // Hash para armazenamento (SHA-256 com salt)
         var salt = RandomNumberGenerator.GetBytes(16);
         var tokenHash = HashToken(token, salt);
-
-        return (token, tokenHash, Convert.ToBase64String(salt));
+        return new GeneratedToken(token, tokenHash, Convert.ToBase64String(salt), issuedAt);
     }
 
-    /// <summary>
-    /// Valida a estrutura e assinatura de um token (sem consultar store).
-    /// </summary>
-    public bool ValidateTokenStructure(string token, out TokenClaims? claims)
+    public bool TryReadCredentialId(string token, out Guid credentialId)
     {
-        claims = null;
-
-        if (string.IsNullOrWhiteSpace(token))
+        credentialId = Guid.Empty;
+        if (!TryParse(token, out var parts))
             return false;
 
-        var parts = token.Split('.');
-        if (parts.Length != 4 || parts[0] != TokenPrefix)
-            return false;
-
-        var randomPart = parts[1];
-        var timestampPart = parts[2];
-        var signaturePart = parts[3];
-
-        // Recria payload e verifica assinatura
-        var payload = $"{randomPart}.{timestampPart}";
-        var payloadBytes = Encoding.UTF8.GetBytes(payload);
-        var expectedSignature = ComputeHmac(payloadBytes);
-        var providedSignature = Base64UrlDecode(signaturePart);
-
-        if (!CryptographicOperations.FixedTimeEquals(expectedSignature, providedSignature))
-            return false;
-
-        // Decodifica timestamp
-        var timestampBytes = Base64UrlDecode(timestampPart);
-        if (timestampBytes.Length != 8)
-            return false;
-
-        var issuedAt = BitConverter.ToInt64(timestampBytes, 0);
-        var issuedAtDate = DateTimeOffset.FromUnixTimeSeconds(issuedAt);
-
-        // Verifica expiração
-        var expiresAt = issuedAt + (_options.TokenExpirationHours * 3600L);
-        if (expiresAt > 0 && DateTimeOffset.FromUnixTimeSeconds(expiresAt) < DateTimeOffset.UtcNow)
-            return false;
-
-        // Estrutura válida - claims serão preenchidos pelo TokenValidator consultando o store
-        claims = new TokenClaims
+        try
         {
-            CredentialId = Guid.Empty, // Será preenchido pelo validator
-            Identity = string.Empty,   // Será preenchido pelo validator
-            Scopes = Array.Empty<string>(),
-            Permissions = Array.Empty<string>(),
-            IssuedAt = issuedAt,
-            ExpiresAt = expiresAt
-        };
+            var bytes = Base64UrlDecode(parts.CredentialId);
+            if (bytes.Length != 16) return false;
+            credentialId = new Guid(bytes);
+            return credentialId != Guid.Empty;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    public bool ValidateSignatureAndExpiry(string token, out long issuedAtUnix)
+    {
+        issuedAtUnix = 0;
+        if (!TryParse(token, out var parts))
+            return false;
+
+        var payload = $"{parts.CredentialId}.{parts.Random}.{parts.Timestamp}";
+        var expected = ComputeHmac(Encoding.UTF8.GetBytes(payload));
+        byte[] provided;
+        try { provided = Base64UrlDecode(parts.Signature); }
+        catch { return false; }
+
+        if (!CryptographicOperations.FixedTimeEquals(expected, provided))
+            return false;
+
+        try
+        {
+            var tsBytes = Base64UrlDecode(parts.Timestamp);
+            if (tsBytes.Length != 8) return false;
+            issuedAtUnix = BitConverter.ToInt64(tsBytes, 0);
+        }
+        catch { return false; }
+
+        var expiresAt = DateTimeOffset.FromUnixTimeSeconds(issuedAtUnix).AddHours(_options.TokenExpirationHours);
+        if (expiresAt <= DateTimeOffset.UtcNow)
+            return false;
 
         return true;
     }
+
+    public static string HashTokenForVerification(string token, string saltBase64)
+    {
+        var salt = Convert.FromBase64String(saltBase64);
+        return HashToken(token, salt);
+    }
+
+    public static bool FixedTimeEqualsBase64(string leftBase64, string rightBase64)
+    {
+        byte[] left;
+        byte[] right;
+        try
+        {
+            left = Convert.FromBase64String(leftBase64);
+            right = Convert.FromBase64String(rightBase64);
+        }
+        catch
+        {
+            return false;
+        }
+
+        if (left.Length != right.Length) return false;
+        return CryptographicOperations.FixedTimeEquals(left, right);
+    }
+
+    private bool TryParse(string token, out TokenParts parts)
+    {
+        parts = default;
+        if (string.IsNullOrWhiteSpace(token)) return false;
+        var segments = token.Split('.');
+        // ALMA.cred.random.ts.sig
+        if (segments.Length != 5) return false;
+        if (!string.Equals(segments[0], TokenPrefix, StringComparison.Ordinal)) return false;
+        if (segments.Skip(1).Any(string.IsNullOrWhiteSpace)) return false;
+        parts = new TokenParts(segments[1], segments[2], segments[3], segments[4]);
+        return true;
+    }
+
+    private readonly record struct TokenParts(string CredentialId, string Random, string Timestamp, string Signature);
 
     private byte[] GetOrDeriveSigningKey(RagAuthenticationOptions options)
     {
@@ -120,22 +141,11 @@ public sealed class TokenGenerator
             return key;
         }
 
-        // Deriva chave a partir de machine-specific data (para desenvolvimento)
-        // Em produção, SEMPRE configure SigningKeyBase64 no appsettings
-        var machineId = GetMachineSpecificEntropy();
-        var salt = SHA256.HashData(Encoding.UTF8.GetBytes("ALMA-SALT-" + Environment.MachineName));
+        // Apenas para desenvolvimento local: chave determinística por máquina.
+        // Em rede/produção, configure SigningKeyBase64 explicitamente.
+        var machineId = Encoding.UTF8.GetBytes($"{Environment.MachineName}|{Environment.UserDomainName}|{Environment.OSVersion}");
+        var salt = SHA256.HashData(Encoding.UTF8.GetBytes("ALMA-RAG-SIGNING-SALT-v1"));
         return Rfc2898DeriveBytes.Pbkdf2(machineId, salt, 100_000, HashAlgorithmName.SHA256, 32);
-    }
-
-    private static byte[] GetMachineSpecificEntropy()
-    {
-        // Combina informações da máquina para derivar chave determinística por máquina
-        var data = new List<byte>();
-        data.AddRange(Encoding.UTF8.GetBytes(Environment.MachineName));
-        data.AddRange(Encoding.UTF8.GetBytes(Environment.UserDomainName));
-        data.AddRange(BitConverter.GetBytes(Environment.OSVersion.Version.Major));
-        data.AddRange(BitConverter.GetBytes(Environment.OSVersion.Version.Minor));
-        return SHA256.HashData(data.ToArray());
     }
 
     private byte[] ComputeHmac(byte[] payload)
@@ -150,14 +160,7 @@ public sealed class TokenGenerator
         var combined = new byte[tokenBytes.Length + salt.Length];
         Buffer.BlockCopy(tokenBytes, 0, combined, 0, tokenBytes.Length);
         Buffer.BlockCopy(salt, 0, combined, tokenBytes.Length, salt.Length);
-        var hash = SHA256.HashData(combined);
-        return Convert.ToBase64String(hash);
-    }
-
-    public static string HashTokenForVerification(string token, string saltBase64)
-    {
-        var salt = Convert.FromBase64String(saltBase64);
-        return HashToken(token, salt);
+        return Convert.ToBase64String(SHA256.HashData(combined));
     }
 
     private static string Base64UrlEncode(byte[] input)
@@ -165,9 +168,10 @@ public sealed class TokenGenerator
 
     private static byte[] Base64UrlDecode(string input)
     {
-        var padded = input.PadRight(input.Length + (4 - input.Length % 4) % 4, '=')
-                          .Replace('-', '+')
-                          .Replace('_', '/');
+        var padded = input.Replace('-', '+').Replace('_', '/');
+        padded = padded.PadRight(padded.Length + ((4 - padded.Length % 4) % 4), '=');
         return Convert.FromBase64String(padded);
     }
 }
+
+public sealed record GeneratedToken(string Token, string TokenHash, string Salt, long IssuedAtUnix);

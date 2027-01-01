@@ -7,7 +7,6 @@ namespace RAG.Host.Security.Tokens;
 
 /// <summary>
 /// Implementação SQLite do ITokenStore.
-/// Usa o SqliteDatabase compartilhado do RAG.
 /// </summary>
 public sealed class SqliteTokenStore : ITokenStore
 {
@@ -21,7 +20,6 @@ public sealed class SqliteTokenStore : ITokenStore
     public async Task<HarnessCredential> CreateAsync(HarnessCredential credential, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(credential);
-
         const string sql = """
             INSERT INTO harness_credentials (
                 id, identity, token_hash, salt, scopes, permissions,
@@ -44,51 +42,41 @@ public sealed class SqliteTokenStore : ITokenStore
         return credential;
     }
 
-    public async Task<HarnessCredential?> GetByIdAsync(Guid id, CancellationToken cancellationToken = default)
-    {
-        const string sql = "SELECT * FROM harness_credentials WHERE id = $id;";
-        return await QuerySingleAsync(sql, cmd => cmd.Parameters.AddWithValue("$id", id.ToString()), cancellationToken);
-    }
+    public Task<HarnessCredential?> GetByIdAsync(Guid id, CancellationToken cancellationToken = default)
+        => QuerySingleAsync("SELECT * FROM harness_credentials WHERE id = $id LIMIT 1;",
+            cmd => cmd.Parameters.AddWithValue("$id", id.ToString()), cancellationToken);
 
-    public async Task<HarnessCredential?> GetByTokenHashAsync(string tokenHash, CancellationToken cancellationToken = default)
+    public Task<HarnessCredential?> GetByTokenHashAsync(string tokenHash, CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(tokenHash);
-        const string sql = "SELECT * FROM harness_credentials WHERE token_hash = $tokenHash;";
-        return await QuerySingleAsync(sql, cmd => cmd.Parameters.AddWithValue("$tokenHash", tokenHash), cancellationToken);
+        return QuerySingleAsync("SELECT * FROM harness_credentials WHERE token_hash = $tokenHash LIMIT 1;",
+            cmd => cmd.Parameters.AddWithValue("$tokenHash", tokenHash), cancellationToken);
     }
 
-    public async Task<HarnessCredential?> GetByIdentityAsync(string identity, CancellationToken cancellationToken = default)
+    public Task<HarnessCredential?> GetByIdentityAsync(string identity, CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(identity);
-        const string sql = "SELECT * FROM harness_credentials WHERE identity = $identity;";
-        return await QuerySingleAsync(sql, cmd => cmd.Parameters.AddWithValue("$identity", identity), cancellationToken);
+        return QuerySingleAsync("SELECT * FROM harness_credentials WHERE identity = $identity LIMIT 1;",
+            cmd => cmd.Parameters.AddWithValue("$identity", identity), cancellationToken);
     }
 
-    public async Task<IReadOnlyList<HarnessCredential>> ListAsync(CancellationToken cancellationToken = default)
-    {
-        const string sql = "SELECT * FROM harness_credentials ORDER BY created_at DESC;";
-        var list = new List<HarnessCredential>();
+    public Task<IReadOnlyList<HarnessCredential>> ListAsync(CancellationToken cancellationToken = default)
+        => QueryListAsync("SELECT * FROM harness_credentials ORDER BY created_at DESC;", _ => { }, cancellationToken);
 
-        await _database.ExecuteTransactionAsync(async (connection, transaction) =>
-        {
-            await using var command = connection.CreateCommand();
-            command.Transaction = transaction;
-            command.CommandText = sql;
-
-            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
-            while (await reader.ReadAsync(cancellationToken))
-            {
-                list.Add(MapCredential(reader));
-            }
-        }, cancellationToken);
-
-        return list;
-    }
+    public Task<IReadOnlyList<HarnessCredential>> ListActiveAsync(CancellationToken cancellationToken = default)
+        => QueryListAsync(
+            """
+            SELECT * FROM harness_credentials
+            WHERE is_revoked = 0
+              AND (expires_at IS NULL OR expires_at > $now)
+            ORDER BY created_at DESC;
+            """,
+            cmd => cmd.Parameters.AddWithValue("$now", DateTimeOffset.UtcNow.ToString("O")),
+            cancellationToken);
 
     public async Task UpdateAsync(HarnessCredential credential, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(credential);
-
         const string sql = """
             UPDATE harness_credentials SET
                 identity = $identity,
@@ -114,20 +102,14 @@ public sealed class SqliteTokenStore : ITokenStore
 
     public async Task RevokeAsync(Guid id, string reason, CancellationToken cancellationToken = default)
     {
-        const string sql = """
-            UPDATE harness_credentials SET
-                is_revoked = 1,
-                revocation_reason = $reason
-            WHERE id = $id;
-            """;
-
+        const string sql = "UPDATE harness_credentials SET is_revoked = 1, revocation_reason = $reason WHERE id = $id;";
         await _database.ExecuteTransactionAsync(async (connection, transaction) =>
         {
             await using var command = connection.CreateCommand();
             command.Transaction = transaction;
             command.CommandText = sql;
             command.Parameters.AddWithValue("$id", id.ToString());
-            command.Parameters.AddWithValue("$reason", reason);
+            command.Parameters.AddWithValue("$reason", reason ?? string.Empty);
             await command.ExecuteNonQueryAsync(cancellationToken);
         }, cancellationToken);
     }
@@ -178,22 +160,33 @@ public sealed class SqliteTokenStore : ITokenStore
     private async Task<HarnessCredential?> QuerySingleAsync(string sql, Action<SqliteCommand> addParams, CancellationToken cancellationToken)
     {
         HarnessCredential? result = null;
-
         await _database.ExecuteTransactionAsync(async (connection, transaction) =>
         {
             await using var command = connection.CreateCommand();
             command.Transaction = transaction;
             command.CommandText = sql;
             addParams(command);
-
             await using var reader = await command.ExecuteReaderAsync(cancellationToken);
             if (await reader.ReadAsync(cancellationToken))
-            {
                 result = MapCredential(reader);
-            }
         }, cancellationToken);
-
         return result;
+    }
+
+    private async Task<IReadOnlyList<HarnessCredential>> QueryListAsync(string sql, Action<SqliteCommand> addParams, CancellationToken cancellationToken)
+    {
+        var list = new List<HarnessCredential>();
+        await _database.ExecuteTransactionAsync(async (connection, transaction) =>
+        {
+            await using var command = connection.CreateCommand();
+            command.Transaction = transaction;
+            command.CommandText = sql;
+            addParams(command);
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+            while (await reader.ReadAsync(cancellationToken))
+                list.Add(MapCredential(reader));
+        }, cancellationToken);
+        return list;
     }
 
     private static HarnessCredential MapCredential(SqliteDataReader reader)

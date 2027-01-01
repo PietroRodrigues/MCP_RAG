@@ -8,30 +8,31 @@ using RAG.Domain.Contracts;
 using RAG.Host.Composition;
 using RAG.Host.Configuration;
 using RAG.Host.Observability;
+using RAG.Host.Security.Authorization;
+using RAG.Host.Security.Configuration;
 using RAG.Host.Security.DependencyInjection;
 using RAG.Infrastructure.Persistence;
 using RAG.MCP.Server;
+using RAG.MCP.Server.Tools;
 
 var builder = WebApplication.CreateBuilder(args);
 
 builder.Services.Configure<RagOptions>(builder.Configuration.GetSection(RagOptions.SectionName));
+builder.Services.Configure<RagAuthenticationOptions>(builder.Configuration.GetSection(RagAuthenticationOptions.SectionName));
 
 var ragOptions = builder.Configuration.GetSection(RagOptions.SectionName).Get<RagOptions>() ?? new RagOptions();
 
 if (IsStdioTransport(ragOptions.Transport))
 {
-    // Em STDIO o stdout pertence exclusivamente ao protocolo JSON-RPC: todos os logs vão para stderr.
     builder.Logging.Services.Configure<Microsoft.Extensions.Logging.Console.ConsoleLoggerOptions>(
         options => options.LogToStandardErrorThreshold = Microsoft.Extensions.Logging.LogLevel.Trace);
 }
 
-// Passa a configuração para registrar serviços de segurança
 builder.Services.AddRagServices(ragOptions, builder.Configuration);
 builder.Services.AddRagObservability(ragOptions.Observability);
 
 var mcpBuilder = builder.Services.AddMcpServer().AddRagMcpTools();
 
-// O transporte HTTP é registrado apenas no modo HTTP: no STDIO o Kestrel nem chega a iniciar.
 if (!IsStdioTransport(ragOptions.Transport))
 {
     mcpBuilder = mcpBuilder.WithHttpTransport();
@@ -39,19 +40,43 @@ if (!IsStdioTransport(ragOptions.Transport))
 
 var app = builder.Build();
 
-// Garante o schema local antes de atender requisições ou iniciar o protocolo.
+var resolvedAuthOptions = app.Services.GetRequiredService<IOptions<RagAuthenticationOptions>>().Value;
+
 await app.Services.GetRequiredService<SchemaInitializer>().InitializeAsync();
 app.Logger.LogInformation("Schema local verificado em {DatabasePath}.", ragOptions.DatabasePath);
 
 if (IsStdioTransport(ragOptions.Transport))
 {
-    // No modo STDIO o Kestrel não é iniciado: RunAsync não é chamado e o canal de protocolo fica exclusivo.
     await RunStdioAsync(app.Services, app.Logger, ragOptions);
     return;
 }
 
-// Pipeline de segurança HTTP: HostValidation -> DnsRebinding -> OriginValidation -> Auth -> AuthZ
 app.UseRagSecurity();
+
+// Exige autenticação para qualquer acesso ao endpoint MCP quando auth habilitada (defesa em profundidade).
+if (resolvedAuthOptions.Enabled)
+{
+    app.Use(async (context, next) =>
+    {
+        if (context.Request.Path.StartsWithSegments(ragOptions.McpEndpoint)
+            && context.User?.Identity?.IsAuthenticated != true)
+        {
+            context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+            context.Response.Headers.WWWAuthenticate = "Bearer realm=\"ALMA-MCP\"";
+            return;
+        }
+
+        await next();
+    });
+}
+
+// Propaga identidade autenticada para o contexto das tools MCP (fonte única; sem confiar em args).
+app.Use(async (context, next) =>
+{
+    McpRequestIdentity.Set(context.User);
+    try { await next(); }
+    finally { McpRequestIdentity.Set(null); }
+});
 
 app.MapGet("/health", (IOptions<RagOptions> options) => Results.Ok(new
 {
@@ -65,18 +90,15 @@ app.MapGet("/health", (IOptions<RagOptions> options) => Results.Ok(new
     maxResults = options.Value.Retrieval.MaxResults,
 }));
 
-// Readiness check - verifica se MCP endpoint está respondendo
 app.MapGet("/ready", async (HttpContext ctx, IServiceProvider sp) =>
 {
     try
     {
-        // Verifica se consegue acessar o banco
         var db = sp.GetRequiredService<RAG.Infrastructure.Persistence.SqliteDatabase>();
         await using var conn = await db.OpenConnectionAsync(ctx.RequestAborted);
         await using var cmd = conn.CreateCommand();
         cmd.CommandText = "SELECT 1;";
         await cmd.ExecuteScalarAsync(ctx.RequestAborted);
-        
         return Results.Ok(new { status = "ready", mcpEndpoint = ragOptions.McpEndpoint });
     }
     catch (Exception ex)
@@ -85,7 +107,11 @@ app.MapGet("/ready", async (HttpContext ctx, IServiceProvider sp) =>
     }
 });
 
-app.MapMcp(ragOptions.McpEndpoint);
+var mcpEndpoint = app.MapMcp(ragOptions.McpEndpoint);
+if (resolvedAuthOptions.Enabled)
+{
+    mcpEndpoint.RequireAuthorization(HarnessPolicies.Authenticated);
+}
 
 app.Run();
 
@@ -96,21 +122,12 @@ static async Task RunStdioAsync(IServiceProvider serviceProvider, ILogger logger
 {
     var loggerFactory = serviceProvider.GetRequiredService<ILoggerFactory>();
     var serverOptions = serviceProvider.GetRequiredService<IOptions<McpServerOptions>>().Value;
-
     logger.LogInformation("Servidor MCP em STDIO pronto (banco em {DatabasePath}).", options.DatabasePath);
-
     var transport = new StdioServerTransport(serverOptions, loggerFactory);
     var server = McpServer.Create(transport, serverOptions, loggerFactory, serviceProvider);
-
     using var cancellation = new CancellationTokenSource();
-    Console.CancelKeyPress += (_, eventArgs) =>
-    {
-        eventArgs.Cancel = true;
-        cancellation.Cancel();
-    };
-
+    Console.CancelKeyPress += (_, eventArgs) => { eventArgs.Cancel = true; cancellation.Cancel(); };
     await server.RunAsync(cancellation.Token);
 }
 
-// Necessário para que WebApplicationFactory consiga referenciar o ponto de entrada nos testes de host.
 public partial class Program;
