@@ -483,3 +483,5 @@ $RECYCLE.BIN/
 
 #documentos
 Docs
+# Pacote de distribuicao (Fase 8) - gerado por dotnet publish
+dist/

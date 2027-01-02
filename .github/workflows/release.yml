@@ -1,0 +1,85 @@
+name: release
+
+# Fase 8 (doc, seção 14): CI/CD de distribuição.
+# - Roda em push (build + testes) e em workflow_dispatch.
+# - Empacota e publica GitHub Release APENAS quando existe tag versionada (v*),
+#   nunca criando tag nem release automaticamente (autorização explícita).
+
+on:
+  push:
+    branches: [ main ]
+    tags: [ 'v*' ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Restore
+        run: dotnet restore RAG.sln
+
+      - name: Build (Release, warnings as errors)
+        env:
+          CI: 'true'
+        run: dotnet build RAG.sln -c Release
+
+      - name: Test (Release)
+        run: dotnet test RAG.sln -c Release --no-build
+
+      - name: Publish CLI (alma)
+        run: dotnet publish src/Alma.CLI -c Release -r win-x64 --self-contained true -o dist/ALMA
+
+      - name: Publish Service
+        run: dotnet publish src/Alma.Service -c Release -r win-x64 --self-contained true -o dist/ALMA
+
+      - name: Publish Tray
+        run: dotnet publish src/Alma.Tray.Windows -c Release -r win-x64 --self-contained true -o dist/ALMA
+
+      - name: Remove redundant host apphost
+        run: if (Test-Path dist/ALMA/RAG.Host.exe) { Remove-Item dist/ALMA/RAG.Host.exe }
+
+      - name: Package metadata (README + install scripts)
+        run: |
+          Copy-Item deploy/windows/* -Destination dist/ALMA
+          $dist = 'dist/ALMA'
+          if (-not (Test-Path "$dist/README.txt")) { throw 'README.txt ausente no empacotamento' }
+          if (-not (Test-Path "$dist/install.ps1")) { throw 'install.ps1 ausente no empacotamento' }
+
+      - name: Zip package
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: Compress-Archive -Path dist/ALMA/* -DestinationPath dist/ALMA-${{ github.ref_name }}-win-x64.zip
+
+      - name: Checksums (SHA256)
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          $zip = Get-Item dist/ALMA-*.zip
+          $hash = (Get-FileHash $zip.FullName -Algorithm SHA256).Hash
+          "$hash  $($zip.Name)" | Set-Content -Path "$($zip.FullName).sha256"
+          Get-Content "$($zip.FullName).sha256"
+
+      - name: Upload build artifacts (every run)
+        uses: actions/upload-artifact@v4
+        with:
+          name: ALMA-win-x64
+          path: dist/ALMA/
+
+      - name: GitHub Release (tag only)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/ALMA-*.zip
+            dist/ALMA-*.zip.sha256
+          draft: true
+          prerelease: false
