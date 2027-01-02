@@ -65,8 +65,8 @@ public static class DoctorCommand
             installed ? binDirectory : "não instalado (uso em desenvolvimento)");
 
         var taskQuery = AutostartScheduler.Exists();
-        Check("Inicialização automática (agendador)", taskQuery is null ? true : taskQuery.Value,
-            taskQuery is null ? "não suportado nesta plataforma" : taskQuery.Value ? "habilitada" : "desabilitada");
+        // Autostart é OPCIONAL: desabilitada não é falha de instalação (doc, seção 16).
+        Console.WriteLine($"[INFO] Inicialização automática (agendador) — {(taskQuery is null ? "não suportada nesta plataforma" : taskQuery.Value ? "habilitada" : "desabilitada (opcional)")}");
 
         var logs = Directory.Exists(AlmaPaths.LogsDirectory)
             ? Directory.EnumerateFiles(AlmaPaths.LogsDirectory, "service-*.log")

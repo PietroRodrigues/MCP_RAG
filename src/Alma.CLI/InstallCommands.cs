@@ -65,9 +65,51 @@ public static class InstallCommands
 
         await BackupDatabaseAsync();
 
-        CopyBinaries(source, BinDirectory, overwrite: true);
-        CopyServiceBinaries(BinDirectory);
-        Console.WriteLine("Binários atualizados (dados, fontes, credenciais e logs preservados).");
+        // O próprio CLI em execução bloqueia a sobrescrita; Windows PERMITE renomear arquivos
+        // em uso: padrão rename → copy → purge (doc, seção 15 — atualização sem perda de dados).
+        var staging = Path.Combine(AlmaPaths.RootDirectory, "update-tmp");
+        try
+        {
+            Directory.CreateDirectory(staging);
+            CopyBinaries(source, staging, overwrite: true);
+            CopyServiceBinaries(staging);
+            Directory.CreateDirectory(BinDirectory);
+
+            var pending = Directory.EnumerateFiles(staging, "*", SearchOption.TopDirectoryOnly)
+                .Select(file => Path.GetFileName(file))
+                .Where(name => !name.StartsWith("install.", StringComparison.OrdinalIgnoreCase)
+                               && !name.StartsWith("uninstall.", StringComparison.OrdinalIgnoreCase));
+
+            foreach (var name in pending)
+            {
+                var destination = Path.Combine(BinDirectory, name);
+
+                if (File.Exists(destination))
+                {
+                    var replaced = destination + ".old";
+                    File.Move(destination, replaced, overwrite: true);
+                }
+
+                File.Copy(Path.Combine(staging, name), destination, overwrite: true);
+            }
+
+            PurgeReplaced(BinDirectory);
+            Console.WriteLine("Binários atualizados (dados, fontes, credenciais e logs preservados).");
+        }
+        finally
+        {
+            try
+            {
+                if (Directory.Exists(staging))
+                {
+                    Directory.Delete(staging, recursive: true);
+                }
+            }
+            catch (IOException)
+            {
+                // Limpeza de staging não pode bloquear o resultado da atualização.
+            }
+        }
 
         if (wasRunning)
         {
@@ -76,6 +118,23 @@ public static class InstallCommands
         }
 
         return 0;
+    }
+
+    /// <summary>Remove arquivos substituídos (.old) que não estejam mais em uso.</summary>
+    private static void PurgeReplaced(string directory)
+    {
+        foreach (var oldFile in Directory.EnumerateFiles(directory, "*.old", SearchOption.TopDirectoryOnly))
+        {
+            try
+            {
+                File.Delete(oldFile);
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                // Arquivos ainda mapeados pelo próprio processo em execução: a limpeza
+                // ocorre em uma atualização futura. Não é falha da atualização.
+            }
+        }
     }
 
     public static async Task<int> UninstallAsync(string[] args)
